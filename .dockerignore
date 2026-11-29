@@ -1,0 +1,6 @@
+# Keep local server state and secrets out of the dev image (only tracked placeholders ship).
+runtime/**
+!runtime/**/.gitkeep
+.env
+.env.*
+**/__pycache__

@@ -1,0 +1,12 @@
+{
+  "project": "argus",
+  "build": {
+    "context": ".",
+    "dockerfile": "Dockerfile.dev",
+    "target": "dev"
+  },
+  "test": {
+    "command": ["./scripts/argus-check"],
+    "timeoutSeconds": 1800
+  }
+}
