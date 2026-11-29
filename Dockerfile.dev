@@ -2,9 +2,7 @@
 # Mirrors the CI leg: Python 3.14 with git, openssl, rsync, an ssh client and node. Tests that need age, caddy,
 # cloudflared or systemd skip here as they do on CI. argus-check reads git metadata, so build
 # from a normal checkout: in a linked worktree .git is a file that points outside the context.
-# Bookworm, not trixie: trixie's rsync 3.5 exits 12 instead of 255 when ssh cannot connect,
-# while CI's rsync 3.2 gives 255, which argus-backup-pull reads as "server unreachable".
-FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS dev
+FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS dev
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git openssl rsync openssh-client nodejs \
     && rm -rf /var/lib/apt/lists/*
