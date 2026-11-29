@@ -163,9 +163,11 @@ class BackupPullTests(PullFixture):
         import unittest.mock as mock
         module = load_script("argus-backup-pull")
         self.dest.mkdir(parents=True, mode=0o700)
-        never = "rsync: connection unexpectedly closed (0 bytes received so far) [Receiver]\n"
-        midway = "rsync: connection unexpectedly closed (4096 bytes received so far) [Receiver]\n"
-        for stderr, unreachable in ((never, True), (midway, False)):
+        closed = "rsync: connection unexpectedly closed ({} bytes received so far) [Receiver]\n"
+        never = "ssh: Could not resolve hostname x: Name or service not known\n" + closed.format(0)
+        no_remote_rsync = "bash: line 1: rsync: command not found\n" + closed.format(0)
+        midway = closed.format(4096)
+        for stderr, unreachable in ((never, True), (no_remote_rsync, False), (midway, False)):
             done = subprocess.CompletedProcess([], 12, "", stderr)
             with mock.patch.object(module.subprocess, "run", return_value=done):
                 code = module.run_rsync("host:/x/", self.dest, [])

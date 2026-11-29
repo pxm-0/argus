@@ -1,6 +1,66 @@
-# Keep local server state and secrets out of the dev image (only tracked placeholders ship).
-runtime/**
-!runtime/**/.gitkeep
-.env
-.env.*
+# Keep local state, secrets and agent scratch out of the dev image. Docker never reads
+# .gitignore and anchors patterns at the context root, so each rule here starts with **/
+# to match at any depth. Mirror any new secret or runtime rule in .gitignore here too.
+
+# Agent and tool state on the Mac (worktrees hold copies of runtime/ files)
+**/.claude
+**/.haruspex
+**/.workgraph
+mise.local.toml
+
+# Runtime files (only the tracked .gitkeep placeholders ship)
+**/runtime/**
+!runtime/.gitkeep
+!runtime/metrics-history/.gitkeep
+!runtime/migration-backups/.gitkeep
+config/access.effective.json
+
+# Generated monitoring output
+control-plane/dashboard/public/metrics.json
+control-plane/dashboard/public/state-prototypes.html
+
+# Workload source, data and local config
+workloads/*/source
+!workloads/nodens-staging/source/compose.yml
+!workloads/nodens-production/source/compose.yml
+!workloads/kadath-staging/source/compose.yml
+workloads/*/app
+workloads/*/repo
+workloads/*/data
+workloads/*/backups
+workloads/*/env
+workloads/*/logs
+**/*.local.yml
+**/*secret*
+**/*credential*
+
+# Secrets and env
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+**/*.crt
+**/*.p12
+**/*.pfx
+**/*.token
+**/control-token
+**/secrets
+**/credentials
+cloudflare/*.json
+**/cloudflared
+**/.cloudflare
+**/.cloudflared
+
+# Logs, backups and snapshots
+**/*.log
+**/logs
+snapshots/*
+!snapshots/.gitkeep
+**/*.backup
+**/*.bak
+
+# Python and editor junk
 **/__pycache__
+**/*.pyc
+**/.DS_Store
