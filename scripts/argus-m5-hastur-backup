@@ -31,6 +31,7 @@ SPECS = {
     },
 }
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
+ARCHIVE_RE = re.compile(r"(?P<part>.+)-[0-9]{8}T[0-9]{6}Z\.tar\.gz")
 TAR_TIMEOUT_SECONDS = 3600
 RETAINED_COPIES = 14
 
@@ -93,14 +94,17 @@ def ensure_root_directory(path: Path) -> None:
 
 
 def prune(directory: Path, keep: int) -> list[str]:
-    archives = sorted(
-        (item for item in directory.iterdir() if item.suffixes[-2:] == [".tar", ".gz"]),
-        reverse=True,
-    )
+    """Keep the newest `keep` archives of each part; never touch a file without a stamp."""
+    parts: dict[str, list[Path]] = {}
+    for item in directory.iterdir():
+        match = ARCHIVE_RE.fullmatch(item.name)
+        if match:
+            parts.setdefault(match["part"], []).append(item)
     removed = []
-    for stale in archives[keep:]:
-        stale.unlink()
-        removed.append(stale.name)
+    for archives in parts.values():
+        for stale in sorted(archives, reverse=True)[keep:]:
+            stale.unlink()
+            removed.append(stale.name)
     return removed
 
 
