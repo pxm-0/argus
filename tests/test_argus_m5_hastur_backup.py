@@ -95,6 +95,22 @@ class HasturBackupTest(unittest.TestCase):
             self.assertTrue((root / names[4]).exists())
             self.assertTrue((root / "notes.txt").exists())
 
+    def test_pruning_keeps_the_newest_copies_of_each_part(self) -> None:
+        # "data-*" sorts after "auth-*", so a shared limit would drop every auth archive.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stamps = [f"202612{day:02d}T023500Z" for day in range(1, 17)]
+            for part in ("data", "auth"):
+                for stamp in stamps:
+                    (root / f"{part}-{stamp}.tar.gz").write_text("x")
+            (root / "data-unstamped.tar.gz").write_text("keep me")
+            removed = module.prune(root, 14)
+            expected = [f"{part}-{stamp}.tar.gz" for part in ("data", "auth") for stamp in stamps[:2]]
+            self.assertEqual(sorted(expected), sorted(removed))
+            for part in ("data", "auth"):
+                self.assertEqual(14, len(list(root.glob(f"{part}-202612*.tar.gz"))))
+            self.assertTrue((root / "data-unstamped.tar.gz").exists())
+
     def test_archive_is_verified_before_it_counts(self) -> None:
         script = SCRIPT.read_text()
         self.assertIn("getmembers", script)
