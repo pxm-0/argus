@@ -153,6 +153,11 @@ partial archive is removed rather than kept. Artifacts land in
 `/var/backups/argus-m5-workload-files/hastur/`, root-owned `0700`, with the
 newest 14 of each (`data-*.tar.gz`, `auth-*.tar.gz`) retained.
 
+The timer is `Persistent=true`, so after a boot it can fire before the prod
+cell's rootless daemon has started the container. The script then polls for
+up to 10 minutes for the one running `hastur` container before it fails; two
+matching containers fail at once.
+
 Install the schedule:
 
 ```bash

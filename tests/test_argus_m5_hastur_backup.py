@@ -78,10 +78,49 @@ class HasturBackupTest(unittest.TestCase):
         self.assertIn("unix:///var/lib/argus/personal-managed/docker.sock", calls[1])
         self.assertEqual(["exec", "a1b2c3d4e5f6", "tar", "-C", "/app/data", "-czf", "-", "."], calls[1][-8:])
         with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(module, "CONTAINER_WAIT_SECONDS", 0), \
                 mock.patch.object(module.subprocess, "run", lambda argv, **kw: mock.Mock(returncode=0, stdout="")):
             with self.assertRaises(module.BackupError):
                 module.archive_container(source, Path(directory), "data", "20261125T000000Z")
             self.assertEqual([], list(Path(directory).iterdir()))
+
+    def test_waits_for_the_cell_daemon_after_boot(self) -> None:
+        # At boot the Persistent timer can fire before the prod cell's rootless daemon is up.
+        import unittest.mock as mock
+        answers = [mock.Mock(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon"),
+                   module.subprocess.TimeoutExpired("docker", 60), mock.Mock(returncode=0, stdout="", stderr=""),
+                   mock.Mock(returncode=0, stdout="a1b2c3d4e5f6\n", stderr="")]
+
+        def fake_run(argv, **kwargs):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        sleeps = []
+        with mock.patch.object(module.subprocess, "run", fake_run), \
+                mock.patch.object(module.time, "sleep", sleeps.append):
+            self.assertEqual("a1b2c3d4e5f6", module.running_container(module.SPECS["hastur"]["data"], "data"))
+        self.assertEqual([module.CONTAINER_POLL_SECONDS] * 3, sleeps)
+
+    def test_gives_up_at_the_deadline_naming_the_daemon_error(self) -> None:
+        import unittest.mock as mock
+        down = mock.Mock(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon\n")
+        clock = iter([0, 300, 599, 600])
+        sleeps = []
+        with mock.patch.object(module.subprocess, "run", lambda argv, **kw: down), \
+                mock.patch.object(module.time, "monotonic", lambda: next(clock)), \
+                mock.patch.object(module.time, "sleep", sleeps.append):
+            with self.assertRaisesRegex(module.BackupError, "cell daemon: Cannot connect to the Docker daemon"):
+                module.running_container(module.SPECS["hastur"]["data"], "data")
+        self.assertEqual(2, len(sleeps))
+
+    def test_two_running_containers_fail_without_waiting(self) -> None:
+        import unittest.mock as mock
+        two = mock.Mock(returncode=0, stdout="a1b2c3d4e5f6\nb1b2c3d4e5f6\n")
+        with mock.patch.object(module.subprocess, "run", lambda argv, **kw: two), \
+                mock.patch.object(module.time, "sleep", side_effect=AssertionError("must not wait")):
+            with self.assertRaises(module.BackupError):
+                module.running_container(module.SPECS["hastur"]["data"], "data")
 
     def test_pruning_keeps_the_newest_copies_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -33,6 +33,9 @@ SPECS = {
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
 ARCHIVE_RE = re.compile(r"(?P<part>.+)-[0-9]{8}T[0-9]{6}Z\.tar\.gz")
 TAR_TIMEOUT_SECONDS = 3600
+# After a boot the Persistent timer can fire before the prod cell's rootless daemon and container are up.
+CONTAINER_WAIT_SECONDS = 600
+CONTAINER_POLL_SECONDS = 10
 RETAINED_COPIES = 14
 
 PULL_DIR = Path("/var/backups/argus-snapshots-pull")
@@ -136,24 +139,40 @@ def cell_docker(domain: str, *arguments: str) -> list[str]:
     return ["runuser", "-u", f"argus-{domain}", "--", "docker", "--host", f"unix:///var/lib/argus/{domain}/docker.sock", *arguments]
 
 
+def running_container(source: dict, name: str) -> str:
+    """Return the one running container's id, waiting while the cell daemon is down or has none yet."""
+    deadline = time.monotonic() + CONTAINER_WAIT_SECONDS
+    while True:
+        try:
+            listing = subprocess.run(
+                cell_docker(source["domain"], "ps", "-q",
+                            "--filter", f"label=com.docker.compose.project={source['project']}",
+                            "--filter", f"label=com.docker.compose.service={source['service']}"),
+                capture_output=True, text=True, check=False, timeout=60,
+            )
+            ids = listing.stdout.split()
+            daemon_error = (listing.stderr.strip()[-200:] or f"exit {listing.returncode}") if listing.returncode else ""
+        except subprocess.TimeoutExpired:  # a daemon still restoring containers can accept and not answer
+            ids, daemon_error = [], "docker ps timed out"
+        if not daemon_error and len(ids) == 1 and CONTAINER_ID_RE.match(ids[0]):
+            return ids[0]
+        # More than one match is a misconfiguration that waiting cannot fix.
+        if len(ids) > 1 or time.monotonic() >= deadline:
+            detail = f" (cell daemon: {daemon_error})" if daemon_error else ""
+            raise BackupError(f"{name}: expected exactly one running {source['project']}/{source['service']} container{detail}")
+        time.sleep(CONTAINER_POLL_SECONDS)
+
+
 def archive_container(source: dict, directory: Path, name: str, stamp: str) -> dict:
     """Stream a path out of the workload's running container into a verified tar.gz."""
-    listing = subprocess.run(
-        cell_docker(source["domain"], "ps", "-q",
-                    "--filter", f"label=com.docker.compose.project={source['project']}",
-                    "--filter", f"label=com.docker.compose.service={source['service']}"),
-        capture_output=True, text=True, check=False, timeout=60,
-    )
-    ids = listing.stdout.split()
-    if listing.returncode != 0 or len(ids) != 1 or not CONTAINER_ID_RE.match(ids[0]):
-        raise BackupError(f"{name}: expected exactly one running {source['project']}/{source['service']} container")
+    container = running_container(source, name)
     artifact = directory / f"{name}-{stamp}.tar.gz"
     partial = directory / f".{artifact.name}.partial"
     descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as handle:
             streamed = subprocess.run(
-                cell_docker(source["domain"], "exec", ids[0], "tar", "-C", source["path"], "-czf", "-", "."),
+                cell_docker(source["domain"], "exec", container, "tar", "-C", source["path"], "-czf", "-", "."),
                 stdout=handle, stderr=subprocess.PIPE, check=False, timeout=TAR_TIMEOUT_SECONDS,
             )
         if streamed.returncode != 0:
