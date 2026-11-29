@@ -158,6 +158,21 @@ class BackupPullTests(PullFixture):
         self.assertIn("UNREACHABLE", (self.dest / "verify.log").read_text())
         self.assertEqual(before, (self.dest / ".last-ok").read_text())
 
+    def test_rsync_35_ssh_connect_failure_counts_as_unreachable(self) -> None:
+        # rsync 3.5 reports an ssh that never connected as protocol error 12, not 255.
+        import unittest.mock as mock
+        module = load_script("argus-backup-pull")
+        self.dest.mkdir(parents=True, mode=0o700)
+        closed = "rsync: connection unexpectedly closed ({} bytes received so far) [Receiver]\n"
+        never = "ssh: Could not resolve hostname x: Name or service not known\n" + closed.format(0)
+        no_remote_rsync = "bash: line 1: rsync: command not found\n" + closed.format(0)
+        midway = closed.format(4096)
+        for stderr, unreachable in ((never, True), (no_remote_rsync, False), (midway, False)):
+            done = subprocess.CompletedProcess([], 12, "", stderr)
+            with mock.patch.object(module.subprocess, "run", return_value=done):
+                code = module.run_rsync("host:/x/", self.dest, [])
+            self.assertEqual(unreachable, code in module.UNREACHABLE, stderr)
+
     def test_retention_prunes_only_verified_nightlies_and_keeps_reason_named(self) -> None:
         self.dest.mkdir(parents=True, mode=0o700)
         names = [f"{stamp(100 - i)}-nightly.tar.age" for i in range(32)] + [f"{stamp(120)}-pre-deploy.tar.age"]

@@ -128,6 +128,10 @@ def run_rsync(source: str, dest: Path, excluded: list[str]) -> int:
     proc = subprocess.run(command, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         print(proc.stderr.strip()[-500:], file=sys.stderr)
+    # rsync 3.5 reports an ssh that never connected as protocol error 12; older rsync gives 255.
+    # Require ssh's own error too, so a missing remote rsync still alarms as RSYNC_FAIL.
+    if proc.returncode == 12 and "(0 bytes received so far)" in proc.stderr and "ssh: " in proc.stderr:
+        return 255
     return proc.returncode
 
 
