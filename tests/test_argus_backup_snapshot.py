@@ -96,6 +96,11 @@ class SnapshotTests(unittest.TestCase):
         verified = self.run_cli("--verify", str(archive), plaintext=False)
         self.assertEqual(verified.returncode, 0, verified.stderr)
         self.assertNotIn(SECRET, verified.stdout + verified.stderr)
+        self.assertIs(manifest["m1Verified"], True)
+        self.assertIs(json.loads((self.state / "snapshot-last.json").read_text())["m1Verified"], True)
+        status = json.loads((self.state / "backup-status.json").read_text())
+        self.assertEqual(status["status"], "ok")
+        self.assertIs(status["m1_verified"], True)
 
     def test_refuses_plaintext_without_flag_or_recipient(self) -> None:
         result = self.run_cli("--reason", "t", plaintext=False)
@@ -187,12 +192,136 @@ class SnapshotTests(unittest.TestCase):
             # root reading the oreo-owned repo must not hit "dubious ownership"
             self.assertIn("safe.directory={root}", argv)
 
-    def test_m1_verify_failure_aborts_without_archive(self) -> None:
+    def test_m1_verify_failure_keeps_snapshot_marked_unverified(self) -> None:
+        verify = self.root / "scripts" / "argus-m1-verify"
+        verify.write_text('import sys; sys.stderr.write("Argus M1 verification failed: no parity\\n"); raise SystemExit(3)\n')
+        result = self.run_cli("--reason", "t", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARN argus-m1-verify failed; snapshot kept as unverified", result.stderr)
+        archives = list(self.out.glob("*.tar*"))
+        self.assertEqual(len(archives), 1)
+        archive = archives[0]
+        self.assertTrue(archive.name.endswith("-t-unverified.tar"), archive.name)
+        with tarfile.open(archive) as tar:
+            manifest = json.load(tar.extractfile("manifest.json"))
+            record = json.load(tar.extractfile("state/m1-verify.json"))
+        self.assertIs(manifest["m1Verified"], False)
+        self.assertEqual((manifest["version"], manifest["reason"]), (1, "t"))
+        self.assertIs(record["verified"], False)
+        self.assertEqual(record["exitCode"], 3)
+        self.assertIn("no parity", record["error"])
+        last = json.loads((self.state / "snapshot-last.json").read_text())
+        self.assertIs(last["m1Verified"], False)
+        status = json.loads((self.state / "backup-status.json").read_text())
+        self.assertEqual(status["status"], "unverified")
+        self.assertIs(status["m1_verified"], False)
+        verified = self.run_cli("--verify", str(archive), "--json", plaintext=False)
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIs(json.loads(verified.stdout)["m1Verified"], False)
+        text = self.run_cli("--verify", str(archive), plaintext=False)
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("m1Verified=false", text.stdout)
+        plan = self.run_cli("--restore-plan", str(archive), plaintext=False)
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertIn("UNVERIFIED", plan.stdout)
+        self.assertIn("investigate", plan.stdout)
+
+    def test_m1_verify_stdout_is_never_kept_and_error_is_cut_to_200_chars(self) -> None:
+        verify = self.root / "scripts" / "argus-m1-verify"
+        verify.write_text('import sys\n'
+                          'print("LEAK-ME-STDOUT")\n'
+                          'sys.stderr.write("noise\\n" + "y" * 300 + "\\n\\n")\n'
+                          'raise SystemExit(4)\n')
+        result = self.run_cli("--reason", "t", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = Path(json.loads(result.stdout)["archive"])
+        self.assertNotIn(b"LEAK-ME-STDOUT", archive.read_bytes())
+        with tarfile.open(archive) as tar:
+            record = json.load(tar.extractfile("state/m1-verify.json"))
+        self.assertEqual(record, {"verified": False, "exitCode": 4, "error": "y" * 200})
+
+    def test_non_utf8_verifier_stderr_still_keeps_an_unverified_snapshot(self) -> None:
+        verify = self.root / "scripts" / "argus-m1-verify"
+        verify.write_text('import sys; sys.stderr.buffer.write(b"bad \\xff byte\\n"); raise SystemExit(3)\n')
+        result = self.run_cli("--reason", "t", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = Path(json.loads(result.stdout)["archive"])
+        with tarfile.open(archive) as tar:
+            record = json.load(tar.extractfile("state/m1-verify.json"))
+        self.assertEqual(record["exitCode"], 3)
+        self.assertIn("byte", record["error"])
+
+    def rewrite_manifest(self, archive: Path, change) -> None:
+        with tarfile.open(archive) as tar:
+            members = [(item, tar.extractfile(item).read() if item.isfile() else None) for item in tar.getmembers()]
+        with tarfile.open(archive, "w") as tar:
+            for item, data in members:
+                if item.name == "manifest.json":
+                    manifest = json.loads(data)
+                    change(manifest)
+                    data = json.dumps(manifest).encode()
+                    item.size = len(data)
+                tar.addfile(item, io.BytesIO(data) if data is not None else None)
+
+    def test_manifest_without_the_flag_reads_as_verified_and_a_non_boolean_as_unverified(self) -> None:
+        archive = self.snapshot()
+        self.rewrite_manifest(archive, lambda manifest: manifest.pop("m1Verified"))
+        old = self.run_cli("--verify", str(archive), "--json", "--no-compare", plaintext=False)
+        self.assertEqual(old.returncode, 0, old.stderr)
+        self.assertIs(json.loads(old.stdout)["m1Verified"], True)
+        self.rewrite_manifest(archive, lambda manifest: manifest.update(m1Verified="false"))
+        odd = self.run_cli("--verify", str(archive), plaintext=False)
+        self.assertEqual(odd.returncode, 0, odd.stderr)
+        self.assertIn("m1Verified=false", odd.stdout)
+        plan = self.run_cli("--restore-plan", str(archive), plaintext=False)
+        self.assertIn("UNVERIFIED", plan.stdout)
+
+    def test_unverified_label_is_at_most_40_characters(self) -> None:
         verify = self.root / "scripts" / "argus-m1-verify"
         verify.write_text("raise SystemExit(3)\n")
-        result = self.run_cli("--reason", "t")
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(list(self.out.glob("*.tar*")), [])
+        result = self.run_cli("--reason", "a" * 40, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        name = Path(json.loads(result.stdout)["archive"]).name
+        label = name.split("-", 1)[1].removesuffix(".tar")
+        self.assertEqual(len(label), 40)
+        self.assertTrue(label.endswith("-unverified"))
+
+    def test_unverified_run_mirrors_unverified_archive_to_pull_dir(self) -> None:
+        recipients = Path(self._tmp.name) / "recipients.txt"
+        recipients.write_text(RECIPIENT)
+        pull = Path(self._tmp.name) / "pull"
+        verify = self.root / "scripts" / "argus-m1-verify"
+        verify.write_text("raise SystemExit(3)\n")
+        result = self.run_cli("--recipient-file", str(recipients), "--pull-dir", str(pull), "--reason", "nightly",
+                              "--json", plaintext=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive = Path(json.loads(result.stdout)["archive"])
+        self.assertTrue(archive.name.endswith("-nightly-unverified.tar.age"), archive.name)
+        self.assertEqual([p.name for p in pull.iterdir()], [archive.name])
+
+    def test_unverified_nightlies_survive_prune_and_do_not_displace_verified_ones(self) -> None:
+        import datetime as dt
+        from importlib.machinery import SourceFileLoader
+        mod = SourceFileLoader("snapmod_prune", str(SCRIPT)).load_module()
+        self.out.mkdir()
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def archive_name(days_ago: int, label: str) -> str:
+            return f"{(now - dt.timedelta(days=days_ago)):%Y%m%dT%H%M%SZ}-{label}.tar.age"
+
+        verified = [archive_name(days, "nightly") for days in range(2, 16)]  # 14 verified nightlies
+        unverified = [archive_name(days, "nightly-unverified") for days in (4, 5, 6)]
+        for name in verified + unverified:
+            (self.out / name).write_bytes(b"x")
+        self.assertEqual(mod.prune(self.out, now), [])
+        for name in unverified:
+            self.assertTrue((self.out / name).exists(), name)
+        newest_verified = archive_name(1, "nightly")
+        (self.out / newest_verified).write_bytes(b"x")
+        self.assertEqual(mod.prune(self.out, now), [verified[-1]])  # only the oldest verified nightly goes
+        survivors = {p.name for p in self.out.iterdir()}
+        for name in unverified + verified[:-1] + [newest_verified]:
+            self.assertIn(name, survivors)
 
     def test_retention_prunes_only_nightlies_and_ages_out_reasons(self) -> None:
         import datetime as dt
@@ -236,10 +365,12 @@ class SnapshotTests(unittest.TestCase):
         last = self.state / "snapshot-last.json"
         self.assertEqual(last.stat().st_mode & 0o777, 0o644)
         data = json.loads(last.read_text())
-        self.assertEqual(set(data), {"timestamp", "size"})
+        self.assertEqual(set(data), {"timestamp", "size", "m1Verified"})
+        self.assertIs(data["m1Verified"], True)
         self.assertEqual(data["size"], archive.stat().st_size)
         status = json.loads((self.state / "backup-status.json").read_text())
         self.assertEqual(status["status"], "ok")
+        self.assertIs(status["m1_verified"], True)
         self.assertFalse(status["final_verified"])
         self.assertTrue(status["staged_tar_verified"])
 
