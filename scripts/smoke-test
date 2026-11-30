@@ -598,8 +598,8 @@ def check_active_workload_evidence(repo: Path, smoke: Smoke, offline: bool = Tru
         if workload.get("lifecycle") != "active" and not typed_deploy:
             continue
         backup = manifest.get("backup", {}) if manifest else {}
-        # shortcut: hastur/nodens are lifecycle=active with a pre-existing "planned" backup (the backups PR owns
-        # that), so only typed-deploy workloads need a real status; tighten when those two are configured.
+        # shortcut: nodens is lifecycle=active with a pre-existing "planned" backup (the backups PR owns
+        # that), so only typed-deploy workloads need a real status; tighten when it is configured.
         allowed = ACTIVE_BACKUP_STATUSES if typed_deploy else BACKUP_STATUSES
         if str(backup.get("status", "")) not in allowed:
             smoke.fail(f"{workload_id} active or typed-deploy workload has backup plan")

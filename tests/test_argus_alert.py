@@ -108,6 +108,16 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual(["db-backup-stale:kadath"], ids(alerting.check_db_backups(backups(26 * HOUR + 1), NOW)))
         self.assertEqual([], alerting.check_db_backups(backups(40 * HOUR, "exit-code"), NOW))
 
+    def test_stale_hastur_file_backup_pages_like_a_stale_dump(self) -> None:
+        backups = lambda age, result="success": {"fileBackups": {"hastur": {"result": result, "finishedAt": f"@{int(NOW - age)}"}}}
+        self.assertEqual([], alerting.check_file_backups(backups(26 * HOUR), NOW))
+        stale = alerting.check_file_backups(backups(26 * HOUR + 1), NOW)
+        self.assertEqual([("file-backup-stale:hastur", alerting.PAGE)], [(i["id"], i["severity"]) for i in stale])
+        self.assertEqual([], alerting.check_file_backups(backups(40 * HOUR, "exit-code"), NOW))
+        self.assertIsNone(alerting.check_file_backups({}, NOW))
+        state, _ = alerting.evaluate(backups(30 * HOUR), {}, NOW)
+        self.assertIn("file-backup-stale:hastur", [alert["id"] for alert in state["alerts"]])
+
     def test_disk_thresholds(self) -> None:
         severity = lambda pct: [(i["severity"]) for i in alerting.check_disk({"diskPercent": pct}, NOW)]
         self.assertEqual([], severity(79.9))
@@ -243,6 +253,24 @@ class CollectorShapeTest(unittest.TestCase):
         result = alert_script.db_backups(lambda argv: Completed(shown), ["kadath"])
         self.assertEqual({"kadath": {"result": "success", "finishedAt": "@1794278248"}}, result)
         self.assertIsNone(alert_script.db_backups(lambda argv: Completed("", 1), ["kadath"]))
+
+    def test_file_backups_read_the_hastur_backup_unit(self) -> None:
+        calls = []
+        shown = "Result=success\nInactiveEnterTimestamp=@1794278248\n"
+        result = alert_script.file_backups(lambda argv: calls.append(argv) or Completed(shown))
+        self.assertEqual({"hastur": {"result": "success", "finishedAt": "@1794278248"}}, result)
+        self.assertEqual("argus-hastur-backup.service", calls[0][-1])
+
+    def test_backup_unit_with_no_finish_since_boot_ages_from_its_timer(self) -> None:
+        # A reboot clears InactiveEnterTimestamp; a timer that never fires again must still go stale.
+        answers = {"argus-hastur-backup.service": "Result=success\nInactiveEnterTimestamp=\n",
+                   "argus-hastur-backup.timer": "LastTriggerUSec=@1794278248\n"}
+        result = alert_script.file_backups(lambda argv: Completed(answers[argv[-1]]))
+        self.assertEqual({"hastur": {"result": "success", "finishedAt": "@1794278248"}}, result)
+        never = {"argus-hastur-backup.service": "Result=success\nInactiveEnterTimestamp=\n",
+                 "argus-hastur-backup.timer": "LastTriggerUSec=\n"}
+        self.assertEqual({"hastur": {"result": "success", "finishedAt": None}},
+                         alert_script.file_backups(lambda argv: Completed(never[argv[-1]])))
 
     def test_deploy_behind_against_a_real_repository(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

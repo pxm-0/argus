@@ -263,6 +263,26 @@ class AuxCopyTests(PullFixture):
         self.assertEqual(3, result.returncode, result.stderr)
         self.assertIn("kadath", result.stderr)
 
+    def test_stale_hastur_copy_is_an_alarm_even_when_snapshots_are_fresh(self) -> None:
+        # Hastur backs up its live volume daily since D030, so a missing day is a gap, not "frozen".
+        make_hastur(self.source / f"hastur-data-{stamp(2)}.tar.gz.age")
+        make_hastur(self.source / f"hastur-auth-{stamp(60)}.tar.gz.age")
+        result = self.pull()
+        self.assertEqual(3, result.returncode, result.stderr)
+        self.assertIn("hastur-auth", result.stderr)
+        self.assertNotIn("hastur-data", result.stderr)
+
+    def test_pre_rename_hastur_copy_is_replaced_by_the_renamed_one(self) -> None:
+        legacy, renamed = f"data-{stamp(30)}.tar.gz.age", f"hastur-data-{stamp(2)}.tar.gz.age"
+        make_hastur(self.source / legacy)
+        self.assertEqual(0, self.pull().returncode)
+        self.assertIn(legacy, self.sums())
+        make_hastur(self.source / renamed)
+        result = self.pull()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(renamed, self.sums())
+        self.assertFalse((self.dest / legacy).exists())
+
     def test_hostile_server_names_are_ignored_not_executed(self) -> None:
         evil = '20260101T000000Z-x" & (do shell script "touch pwned") & ".tar.age'
         make_archive(self.source / evil)

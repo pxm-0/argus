@@ -31,7 +31,7 @@ SPECS = {
     },
 }
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
-ARCHIVE_RE = re.compile(r"(?P<part>.+)-[0-9]{8}T[0-9]{6}Z\.tar\.gz")
+ARCHIVE_RE = re.compile(r"(?P<part>.+)-(?P<stamp>[0-9]{8}T[0-9]{6}Z)\.tar\.gz")
 TAR_TIMEOUT_SECONDS = 3600
 # After a boot the Persistent timer can fire before the prod cell's rootless daemon and container are up.
 CONTAINER_WAIT_SECONDS = 600
@@ -102,16 +102,19 @@ def prune(directory: Path, keep: int) -> list[str]:
     for item in directory.iterdir():
         match = ARCHIVE_RE.fullmatch(item.name)
         if match:
-            parts.setdefault(match["part"], []).append(item)
+            # shortcut: archives made before #410 are named <part>-<stamp>; they count with <workload>-<part>
+            # so they age out. Drop the alias once no unprefixed archive is left (about 14 days after deploy).
+            part = match["part"].removeprefix(f"{directory.name}-")
+            parts.setdefault(part, []).append(item)
     removed = []
     for archives in parts.values():
-        for stale in sorted(archives, reverse=True)[keep:]:
+        for stale in sorted(archives, key=lambda path: ARCHIVE_RE.fullmatch(path.name)["stamp"], reverse=True)[keep:]:
             stale.unlink()
             removed.append(stale.name)
     return removed
 
 
-def archive_one(source: Path, directory: Path, name: str, stamp: str) -> dict:
+def archive_one(source: Path, directory: Path, name: str, stamp: str, arcname: str) -> dict:
     if not source.exists():
         raise BackupError(f"source path missing: {source}")
     artifact = directory / f"{name}-{stamp}.tar.gz"
@@ -123,7 +126,7 @@ def archive_one(source: Path, directory: Path, name: str, stamp: str) -> dict:
         with os.fdopen(descriptor, "wb"):
             pass
         with tarfile.open(partial, "w:gz") as tar:
-            tar.add(source, arcname=name)
+            tar.add(source, arcname=arcname)
         # An unlistable tar is not a backup: prove it before it counts.
         with tarfile.open(partial, "r:gz") as tar:
             if not tar.getmembers():
@@ -196,17 +199,21 @@ def backup(workload: str, recipient_file: Path | None = None) -> dict:
     ensure_root_directory(BACKUP_ROOT)
     ensure_root_directory(directory)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    # Archives are named <workload>-<part>-<stamp>.tar.gz; the auth tar keeps its inner "auth" directory.
     artifacts = [
-        archive_container(source, directory, name, stamp) if isinstance(source, dict)
-        else archive_one(source, directory, name, stamp)
-        for name, source in spec.items()
+        archive_container(source, directory, f"{workload}-{part}", stamp) if isinstance(source, dict)
+        else archive_one(source, directory, f"{workload}-{part}", stamp, part)
+        for part, source in spec.items()
     ]
-    # hastur is frozen: the pull dir holds exactly one encrypted copy of each archive.
+    # The pull dir holds one encrypted copy of each part; the Mac pulls it before the next daily run.
     if recipient_file:
-        for item in artifacts:
-            item["encryptedCopy"] = publish_encrypted(
-                Path(item["artifactPath"]), recipient_file, PULL_DIR, item["name"], 1
-            )
+        for part, item in zip(spec, artifacts):
+            copy = publish_encrypted(Path(item["artifactPath"]), recipient_file, PULL_DIR, item["name"], 1)
+            # shortcut: drop the pre-#410 <part>-<stamp> copy once the renamed one is published; remove after 2026-12-31.
+            for legacy in PULL_DIR.glob(f"{part}-*.tar.gz.age"):
+                legacy.unlink()
+                copy["pruned"].append(legacy.name)
+            item["encryptedCopy"] = copy
     return {
         "schemaVersion": 1,
         "workloadId": workload,

@@ -26,6 +26,7 @@ Severity `page` is red-and-act-now, `warn` is act-this-week. Limits are strict: 
 | `snapshot-stale` | `/var/lib/argus/snapshot-last.json` older than 24 h | page |
 | `snapshot-unverified` | `/var/lib/argus/snapshot-last.json` has `"m1Verified": false` (a missing key means verified); clears on the next evaluation that reads a snapshot with `m1Verified` true or absent (a newer verified snapshot); independent of `snapshot-stale`, so both can be open at once | page |
 | `db-backup-stale:<name>` | last successful `argus-workload-db-backup@<name>` finish older than 26 h | page |
+| `file-backup-stale:<name>` | last successful file backup finish older than 26 h (`hastur`: `argus-hastur-backup.service`). For this and `db-backup-stale`, a unit with no finish since boot ages from its timer's last trigger | page |
 | `health:<workload>` | health URL fails twice in a row for an active typed workload | page for `personal-managed`, warn otherwise |
 | `container-exited:<name>` | a registered, not yet migrated workload's container exited more than 7 d ago | warn |
 | `disk-usage` | root filesystem at 80 % (warn) or 90 % (page) | warn / page |

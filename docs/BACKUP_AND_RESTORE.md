@@ -157,8 +157,34 @@ sudo ./scripts/argus-m5-hastur-backup --workload hastur
 
 Each archive is verified as listable before it replaces the night's copy; a
 partial archive is removed rather than kept. Artifacts land in
-`/var/backups/argus-m5-workload-files/hastur/`, root-owned `0700`, with the
-newest 14 of each (`data-*.tar.gz`, `auth-*.tar.gz`) retained.
+`/var/backups/argus-m5-workload-files/hastur/`, root-owned `0700`, named
+`<workload>-<part>-<stamp>.tar.gz`, with the newest 14 of each
+(`hastur-data-*.tar.gz`, `hastur-auth-*.tar.gz`) retained. The auth tar still
+unpacks to `auth/`. Archives made before #410 are named `data-*`/`auth-*`; they
+count with the renamed part, so they age out within 14 days instead of piling up.
+
+Freshness: `argus-alert` pages `file-backup-stale:hastur` when the last
+successful `argus-hastur-backup.service` run finished more than 26 h ago (after
+a reboot clears that finish time, it uses the timer's last trigger instead), and
+a failed run pages at once through the unit's `OnFailure=`. On the Mac,
+`argus-backup-pull` holds both hastur copies to the same staleness limit as the
+kadath dumps (36 h): a late copy exits 3 with a notification.
+
+Restore drill (2026-11-30, the 02:39 UTC run, made before the rename as
+`data-20261130T023905Z.tar.gz` and `auth-20261130T023905Z.tar.gz`): each was
+extracted into a root-only scratch directory under `/var/tmp`, then deleted.
+The SQLite index passed `PRAGMA integrity_check` (7 tables, 8,719 rows). The
+data archive held 56,153 files and 16,072 screenshots; every one of the 56,151
+live files older than the archive stamp, including all 16,072 older
+screenshots, was in it. The auth archive unpacked to `auth/` with the one
+credential file byte-identical to the live one. The drill prints counts only,
+never file names.
+
+Rolling back to a release before #410 leaves the renamed `hastur-*` archives
+outside the old prune, which only knows `data-*`/`auth-*`. After such a
+rollback, delete the `hastur-data-*`/`hastur-auth-*` archives in the root dir
+and the `hastur-*.tar.gz.age` copies in the pull dir by hand once a fresh
+old-name copy exists.
 
 The timer is `Persistent=true`, so after a boot it can fire before the prod
 cell's rootless daemon has started the container. The script then polls for
@@ -281,8 +307,9 @@ sudo systemctl enable --now argus-backup-snapshot.timer
 `--age-recipient-file FILE`. The dump or tar is verified in the root-only tree
 first, encrypted in a root-only temp dir, then copied into the pull dir as a
 fresh partial (`O_EXCL|O_NOFOLLOW`, so a symlink planted by oreo is never
-followed) and published with `os.replace`. The snapshot mirror does the same. Kadath keeps the newest 14 copies there. Hastur is frozen, so the
-pull dir holds exactly one encrypted copy each of `data` and `auth`. The kadath
+followed) and published with `os.replace`. The snapshot mirror does the same. Kadath keeps the newest 14 copies there. Hastur keeps one
+encrypted copy each of `hastur-data` and `hastur-auth`, which the Mac pulls
+before the next daily run. The kadath
 unit template passes the flag, but the installed kadath unit does not change
 until you reinstall the template (below); without that step kadath stays
 unencrypted. If the recipient file is ever malformed, the dump unit exits
