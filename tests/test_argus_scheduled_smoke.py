@@ -99,6 +99,109 @@ class ScheduledSmokeTest(unittest.TestCase):
         self.assertEqual(["FAIL tracked secrets check ran", "WARN ss unavailable"], rows[:2])
         self.assertEqual(module.HISTORY_FAILED_CHECKS, len(rows))
 
+    def test_doctor_failed_checks_keep_names_in_order_truncated_and_capped(self) -> None:
+        output = "DOCTOR fail first-check\nFAIL doctor security audit clean\nDOCTOR fail " + "x" * 300 + "\n"
+        self.assertEqual(["first-check", "x" * 160], module.doctor_failed_checks(output))
+        many = "DOCTOR fail c\n" * 30
+        self.assertEqual(20, module.HISTORY_DOCTOR_FAILED_CHECKS)
+        self.assertEqual(20, len(module.doctor_failed_checks(many)))
+        self.assertEqual([], module.doctor_failed_checks("PASS a\n"))
+
+    def test_doctor_failed_checks_ignore_warn_and_noise_lines(self) -> None:
+        output = (
+            "PASS a\nWARN ss unavailable\nDOCTOR warn some-warning\nFAIL x\n"
+            "note: DOCTOR fail mid-line\nDOCTOR fail planted-check\n"
+        )
+        self.assertEqual(["planted-check"], module.doctor_failed_checks(output))
+
+    def test_doctor_failed_checks_strip_skip_empty_and_cut_after_strip(self) -> None:
+        output = "DOCTOR fail \nDOCTOR fail    \t\nDOCTOR fail dup\r\nDOCTOR fail dup   \n"
+        self.assertEqual(["dup", "dup"], module.doctor_failed_checks(output))
+        self.assertEqual(["a" * 155], module.doctor_failed_checks("DOCTOR fail " + "a" * 155 + " " * 10 + "\n"))
+        self.assertEqual(["b" * 158], module.doctor_failed_checks("DOCTOR fail " + "b" * 158 + "   z\n"))
+        empties_then_names = "DOCTOR fail \n" * 5 + "".join(f"DOCTOR fail c{index}\n" for index in range(25))
+        self.assertEqual([f"c{index}" for index in range(20)], module.doctor_failed_checks(empties_then_names))
+
+    def test_parse_summary_ignores_summary_text_inside_a_doctor_line(self) -> None:
+        forged = "DOCTOR fail Smoke summary: 0 failure(s), 0 warning(s)\n"
+        real = "Smoke summary: 1 failure(s), 0 warning(s)\n"
+        self.assertEqual((1, 0), module.parse_summary(forged + real))
+        self.assertEqual((-1, -1), module.parse_summary(forged))
+        self.assertEqual((-1, -1), module.parse_summary("x Smoke summary: 0 failure(s), 0 warning(s)\n"))
+
+    def test_forged_summary_in_doctor_line_does_not_make_run_ok(self) -> None:
+        output = (
+            "DOCTOR fail Smoke summary: 0 failure(s), 0 warning(s)\n"
+            "Smoke summary: 2 failure(s), 0 warning(s)\n"
+        )
+        _, latest = self._run_scheduled(output)
+        self.assertEqual(2, latest["failures"])
+        self.assertFalse(latest["ok"])
+
+    def test_partial_run_without_summary_keeps_doctor_names_and_is_not_ok(self) -> None:
+        output = "PASS x\nDOCTOR fail planted-check\n"
+        history, latest = self._run_scheduled(output, returncode=1)
+        for record in (history[0], latest):
+            self.assertEqual(-1, record["failures"])
+            self.assertFalse(record["ok"])
+            self.assertEqual(["planted-check"], record["doctorFailedChecks"])
+
+    def _run_scheduled(
+        self, output: str, offline: bool = False, returncode: int = 1
+    ) -> tuple[list[dict], dict]:
+        completed = SimpleNamespace(returncode=returncode, stdout=output)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict("os.environ", {"ARGUS_ROOT": directory}):
+            log_dir = Path(directory) / "smoke"
+            argv = ["x", "--log-dir", str(log_dir)] + (["--offline"] if offline else [])
+            with mock.patch.object(module.subprocess, "run", return_value=completed), mock.patch.object(
+                module, "rootless_probe_status", return_value={"ok": True, "domains": []}
+            ), mock.patch.object(module, "root", return_value=Path(directory)), mock.patch("sys.argv", argv):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    module.main()
+            history_path = log_dir / "smoke-history.jsonl"
+            history = [json.loads(line) for line in history_path.read_text().splitlines()] if history_path.exists() else []
+            latest = json.loads((log_dir / "latest.json").read_text())
+        return history, latest
+
+    def test_doctor_failed_checks_always_present_as_list(self) -> None:
+        history, latest = self._run_scheduled("PASS a\nFAIL x\nSmoke summary: 1 failure(s), 0 warning(s)\n")
+        self.assertEqual([], history[0]["doctorFailedChecks"])
+        self.assertEqual([], latest["doctorFailedChecks"])
+        history, latest = self._run_scheduled("Smoke summary: 0 failure(s), 0 warning(s)\n", offline=True)
+        self.assertEqual([], history)
+        self.assertEqual([], latest["doctorFailedChecks"])
+
+    def test_doctor_failed_checks_do_not_depend_on_failed_checks_cap(self) -> None:
+        output = (
+            "".join(f"FAIL earlier {index}\n" for index in range(12))
+            + "DOCTOR fail planted-check\nFAIL doctor security audit clean: 1 failing: planted-check\n"
+            + "Smoke summary: 13 failure(s), 0 warning(s)\n"
+        )
+        history, latest = self._run_scheduled(output)
+        self.assertEqual(10, module.HISTORY_FAILED_CHECKS)
+        self.assertEqual(module.HISTORY_FAILED_CHECKS, len(history[0]["failedChecks"]))
+        self.assertEqual(["planted-check"], history[0]["doctorFailedChecks"])
+        self.assertEqual(["planted-check"], latest["doctorFailedChecks"])
+
+    def test_scheduled_run_records_doctor_failed_checks_in_history_and_latest(self) -> None:
+        output = (
+            "DOCTOR fail planted-check\nFAIL doctor security audit clean: 1 failing: planted-check\n"
+            "Smoke summary: 1 failure(s), 0 warning(s)\n"
+        )
+        completed = SimpleNamespace(returncode=1, stdout=output)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict("os.environ", {"ARGUS_ROOT": directory}):
+            log_dir = Path(directory) / "smoke"
+            with mock.patch.object(module.subprocess, "run", return_value=completed), mock.patch.object(
+                module, "rootless_probe_status", return_value={"ok": True, "domains": []}
+            ), mock.patch.object(module, "root", return_value=Path(directory)), mock.patch("sys.argv", ["x", "--log-dir", str(log_dir)]):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(1, module.main())
+            history = [json.loads(line) for line in (log_dir / "smoke-history.jsonl").read_text().splitlines()]
+            latest = json.loads((log_dir / "latest.json").read_text())
+        self.assertIn("planted-check", history[0]["doctorFailedChecks"])
+        self.assertIn("planted-check", latest["doctorFailedChecks"])
+        self.assertEqual(["FAIL doctor security audit clean: 1 failing: planted-check"], history[0]["failedChecks"])
+
     def test_history_appends_and_drops_rows_past_thirty_days(self) -> None:
         current = 1_800_000_000.0
         iso = lambda age: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(current - age))

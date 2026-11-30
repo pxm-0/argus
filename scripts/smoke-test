@@ -1079,6 +1079,23 @@ def check_p6_evidence(repo: Path, smoke: Smoke) -> None:
     smoke.check(result.returncode == 0 and payload.get("ok") is True, "productization templates valid")
 
 
+DOCTOR_FALLBACK_MESSAGE = "unnamed check"
+
+
+def doctor_message_text(row: dict[str, Any]) -> str:
+    message = row.get("message")
+    text = " ".join(message.split()) if isinstance(message, str) else ""
+    text = text.encode("utf-8", "replace").decode("utf-8")
+    return text or DOCTOR_FALLBACK_MESSAGE
+
+
+def doctor_failing_messages(payload: Any) -> list[str]:
+    rows = payload.get("checks") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return []
+    return [doctor_message_text(row) for row in rows if isinstance(row, dict) and row.get("ok") is False]
+
+
 def check_doctor(repo: Path, smoke: Smoke, offline: bool) -> None:
     command = [str(SCRIPTS / "argus-doctor"), "--json"]
     if not offline and is_server_checkout(repo):
@@ -1089,7 +1106,17 @@ def check_doctor(repo: Path, smoke: Smoke, offline: bool) -> None:
     except json.JSONDecodeError:
         smoke.fail("doctor JSON valid")
         return
-    smoke.check(result.returncode == 0 and payload.get("ok") is True, "doctor security audit clean")
+    audit_clean = result.returncode == 0 and isinstance(payload, dict) and payload.get("ok") is True
+    if audit_clean:
+        smoke.pass_("doctor security audit clean")
+        return
+    failing = doctor_failing_messages(payload)
+    for message in failing:
+        print(f"DOCTOR fail {message}")
+    if not failing:
+        smoke.fail("doctor security audit clean")
+        return
+    smoke.fail(f"doctor security audit clean: {len(failing)} failing: {failing[0]}")
 
 
 def check_admission_doctor(repo: Path, smoke: Smoke, offline: bool) -> None:
