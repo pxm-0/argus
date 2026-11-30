@@ -100,12 +100,15 @@ def check_snapshot(inputs: Inputs, now: float) -> list[Finding] | None:
     last = inputs.get("snapshotLast")
     if not isinstance(last, dict):
         return None
+    findings: list[Finding] = []
     stamp = parse_timestamp(last.get("timestamp"))
     if stamp is None:
-        return [finding("snapshot-stale", PAGE, "snapshot-last.json has no readable timestamp")]
-    if now - stamp > SNAPSHOT_MAX_AGE:
-        return [finding("snapshot-stale", PAGE, f"newest snapshot is {_hours(now - stamp)} old (limit 24h)")]
-    return []
+        findings.append(finding("snapshot-stale", PAGE, "snapshot-last.json has no readable timestamp"))
+    elif now - stamp > SNAPSHOT_MAX_AGE:
+        findings.append(finding("snapshot-stale", PAGE, f"newest snapshot is {_hours(now - stamp)} old (limit 24h)"))
+    if last.get("m1Verified") is False:
+        findings.append(finding("snapshot-unverified", PAGE, "newest snapshot was written without a passing M1 verification"))
+    return findings
 
 
 def check_db_backups(inputs: Inputs, now: float) -> list[Finding] | None:
