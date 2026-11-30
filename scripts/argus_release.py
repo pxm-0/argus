@@ -31,6 +31,7 @@ IMAGE_LINE = re.compile(r"^(?P<head>    image:\s*)(?P<value>\S+)(?P<tail>.*)$")
 PLACEHOLDER_ID = "sha256:<image-id-from-import>"
 Result = dict[str, Any]
 Runner = Callable[[list[str], Path], Any]
+SERVER_UPDATE_STEP = "Merge, then on the server: `git -C /srv/argus pull --ff-only` as the operator, and from a root shell `/opt/argus/current/scripts/argus-release-install --sha <merge sha>` (full 40-hex sha, copied from the merged PR, not read from the server; docs/RUNBOOKS/root-owned-release.md)"
 
 
 class ReleaseError(Exception):
@@ -230,13 +231,13 @@ Acceptance summary N/A: this PR changes one reviewed pin; the import was the onl
 
 ## Rollback
 
-Revert this PR, pull on the server, and redeploy the previous pin (its image stays loaded in the domain).
+Revert this PR. After the revert merges, on the server run `git -C /srv/argus pull --ff-only` as the operator, then from a root shell `/opt/argus/current/scripts/argus-release-install --sha <merge sha>` with the merge commit of the revert PR (not this PR's; full 40-hex sha, copied from the merged PR, not read from the server), and redeploy the previous pin (its image stays loaded in the domain).
 
 ## Deploy checklist
 
 {items}
 
-Next step after merge and server pull: `argus workload deploy {workload_id} --revision {image_id}`
+Next step after merge, server pull and release install: `argus workload deploy {workload_id} --revision {image_id}`
 """
 
 
@@ -279,7 +280,7 @@ def release_pin(repo: Path, runner: Runner, workload_id: str, image: str, dry_ru
     if dry_run:
         return {"command": "release.pin", "dryRun": True, "diff": diff, "note": "dry run: no import, no branch, no PR"}
     checklist = [
-        "Merge, then `git -C /srv/argus pull --ff-only` on the server",
+        SERVER_UPDATE_STEP,
         "First pin for this workload: its manifest `operations` must allow deploy, start, stop and health",
         "Deploy with the exact image ID; verify health",
     ]
@@ -287,7 +288,7 @@ def release_pin(repo: Path, runner: Runner, workload_id: str, image: str, dry_ru
     body = pr_body(f"Pin {workload_id} to a reviewed image", image, image_id, diff, checklist, workload_id)
     url = open_pr(repo, runner, branch, context["compose"], after, f"chore(release): pin {workload_id} to {image_id[7:19]}", body)
     return {"command": "release.pin", "branch": branch, "imageId": image_id, "prUrl": url,
-            "nextAction": f"After merge and server pull: argus workload deploy {workload_id} --revision {image_id}"}
+            "nextAction": f"After merge, server pull and release install: argus workload deploy {workload_id} --revision {image_id}"}
 
 
 def ledger_has_deploy(path: Path, staging_id: str, image_id: str) -> bool:
@@ -324,7 +325,7 @@ def deploy_evidence(repo: Path, runner: Runner, staging_id: str, image_id: str) 
             return payload["deployed"]
         break
     raise ReleaseError("promote-evidence-unavailable", "Staging deploy evidence could not be read from the operations ledger, locally or over ssh.",
-                       "Needs passwordless `sudo -n` for the server's argus-promote-evidence (merge and pull this change first), or confirm the staging deploy and rerun with --skip-evidence-check.")
+                       "Needs passwordless `sudo -n` for the server's argus-promote-evidence (merge this change, then the release must be installed: `git -C /srv/argus pull --ff-only` as the operator, then from a root shell `/opt/argus/current/scripts/argus-release-install --sha <merge sha>`, docs/RUNBOOKS/root-owned-release.md), or confirm the staging deploy and rerun with --skip-evidence-check.")
 
 
 def promote(repo: Path, runner: Runner, staging_id: str, production_id: str | None, dry_run: bool, skip_evidence: bool) -> Result:
@@ -365,13 +366,13 @@ def promote(repo: Path, runner: Runner, staging_id: str, production_id: str | No
                            "Do not promote; investigate the two imports.")
     shown = f"# both pinned to the same ID\n# {staging_id}: image: {image_id}\n# {production_id}: image: {image_id} (was {old_pin})\n{diff}"
     checklist = [f"Staging {staging_id} deployed and healthy on this ID",
-                 "Merge, then `git -C /srv/argus pull --ff-only` on the server",
+                 SERVER_UPDATE_STEP,
                  "First promotion: grant the production manifest deploy, start, stop and health"]
     body = pr_body(f"Promote {staging_id} to {production_id}", ref, image_id, shown, checklist, production_id)
     url = open_pr(repo, runner, f"release/{production_id}-{image_id[7:19]}", production["compose"], after,
                   f"chore(release): promote {staging_id} to {production_id}", body)
     return {"command": "promote", "imageId": image_id, "prUrl": url,
-            "nextAction": f"After merge and server pull: argus workload deploy {production_id} --revision {image_id}"}
+            "nextAction": f"After merge, server pull and release install: argus workload deploy {production_id} --revision {image_id}"}
 
 
 def register(commands: Any, leaf: Callable[..., Any], description: Callable[..., str], parser_class: type) -> None:
