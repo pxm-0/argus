@@ -244,6 +244,21 @@ class CommandTests(unittest.TestCase):
         path = self.log / name
         return path.read_text().splitlines() if path.exists() else []
 
+    def assert_server_update_named(self, gh_body: str, next_action: str, deploy_command: str) -> None:
+        self.assertIn("release install", next_action)
+        self.assertIn(deploy_command, next_action)
+        self.assertIn("git -C /srv/argus pull --ff-only", gh_body)
+        self.assertIn("argus-release-install --sha", gh_body)
+        pull, install = "git -C /srv/argus pull --ff-only", "argus-release-install --sha"
+        self.assertLess(gh_body.index(pull), gh_body.index(install))
+        self.assertIn(release.SERVER_UPDATE_STEP, gh_body)
+        for text in (gh_body, next_action):
+            for line in text.splitlines():
+                if "<merge sha>" in line:
+                    with self.subTest(line=line):
+                        self.assertEqual(0, line.count("`") % 2)
+                        self.assertRegex(line, r"`[^`]*<merge sha>[^`]*`")
+
     def test_pin_imports_commits_and_opens_pr(self) -> None:
         self.script("ssh", FAKE_SSH.format(id=NEW_ID), self.bin)
         code, payload, _ = self.invoke("release", "pin", "nodens-staging", "--image", REF)
@@ -258,6 +273,19 @@ class CommandTests(unittest.TestCase):
         gh = (self.log / "gh").read_text()
         self.assertTrue(gh.startswith("pr create --base main"))
         self.assertIn(f"argus workload deploy nodens-staging --revision {NEW_ID}", gh)
+        self.assert_server_update_named(gh, data["nextAction"], f"argus workload deploy nodens-staging --revision {NEW_ID}")
+        rollback = gh[gh.index("## Rollback"):gh.index("## Deploy checklist")]
+        for needle in ("git -C /srv/argus pull --ff-only", "argus-release-install --sha", "revert", "merge commit"):
+            self.assertIn(needle, rollback)
+        self.assertNotIn("Merge, then", rollback)
+        self.assertLess(rollback.index("git -C /srv/argus pull --ff-only"), rollback.index("argus-release-install --sha"))
+        self.assertIn("40-hex", rollback)
+        self.assertIn("merged PR", rollback)
+        self.assertNotIn("\\", rollback)
+        with patch.dict(os.environ):
+            os.environ.pop("ARGUS_REMOTE_REPO", None)
+            installer = f"{release.ssh_target()[1]}/scripts/argus-release-install"
+        self.assertIn(installer, rollback)
         for section in ("## P0 Scope", "## Summary", "## Verification", "## Safety Checklist", "## Notes", "## Rollback"):
             self.assertIn(section, gh)
 
@@ -365,6 +393,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(OLD_ID, release.read_pin(text, "nodens")[0])
         self.assertEqual([f"oreochiserver sudo -n /opt/argus/current/scripts/argus-image-import --domain personal-managed --image {REF}"], self.calls("ssh"))
         self.assertIn(f"nodens-production: image: {OLD_ID} (was sha256:PENDING-x)", (self.log / "gh").read_text())
+        self.assert_server_update_named((self.log / "gh").read_text(), payload["data"]["nextAction"],
+                                        f"argus workload deploy nodens-production --revision {OLD_ID}")
 
     def test_promote_dry_run_prints_diff_only(self) -> None:
         code, payload, _ = self.invoke("promote", "nodens-staging", "nodens-production", "--skip-evidence-check", "--dry-run")
@@ -395,6 +425,13 @@ class CommandTests(unittest.TestCase):
             with self.assertRaises(release.ReleaseError) as caught:
                 release.deploy_evidence(self.repo, subprocess_runner, "nodens-staging", OLD_ID)
         self.assertEqual("promote-evidence-unavailable", caught.exception.code)
+        self.assertEqual(3, caught.exception.exit_code)
+        hint = caught.exception.next_action
+        for needle in ("argus-release-install", "--skip-evidence-check", "argus-promote-evidence"):
+            self.assertIn(needle, hint)
+        self.assertLess(hint.index("git -C /srv/argus pull --ff-only"), hint.index("argus-release-install --sha"))
+        self.assertNotIn("\\", hint)
+        self.assertNotIn("\n", hint)
 
     def test_ingress_bind_source_prefix_follows_the_trust_domain(self) -> None:
         staging = compose("nodens-staging", NEW_ID).replace("managed-ingress", "sandbox-ingress")
@@ -436,6 +473,42 @@ class CommandTests(unittest.TestCase):
         with patch.dict(os.environ, {"ARGUS_REMOTE_REPO": "/srv/../x"}):
             code, payload, _ = self.invoke("release", "import", "nodens-production", "--image", REF)
         self.assertEqual("remote-repo-invalid", payload["error"]["code"])
+
+
+class ServerUpdateWordingTests(unittest.TestCase):
+    """Operator-facing server-update text: one constant, and no 'pull' wording without the root-owned release install."""
+
+    def setUp(self) -> None:
+        self.source = (ROOT / "scripts" / "argus_release.py").read_text(encoding="utf-8")
+
+    def test_server_update_step_is_one_line_with_runbook_pointer(self) -> None:
+        step = release.SERVER_UPDATE_STEP
+        self.assertNotIn("\n", step)
+        self.assertNotIn("{", step)
+        self.assertNotIn("}", step)
+        self.assertIn("docs/RUNBOOKS/root-owned-release.md", step)
+        self.assertIn("40-hex", step)
+        self.assertIn("merged PR", step)
+        self.assertNotIn("\\", step)
+        self.assertLess(step.index("git -C /srv/argus pull --ff-only"), step.index("argus-release-install --sha"))
+        with patch.dict(os.environ):
+            os.environ.pop("ARGUS_REMOTE_REPO", None)
+            self.assertIn(f"{release.ssh_target()[1]}/scripts/argus-release-install", step)
+
+    def test_every_line_naming_a_server_pull_also_names_the_release_install(self) -> None:
+        for number, line in enumerate(self.source.splitlines(), 1):
+            if "server pull" in line:
+                with self.subTest(line=number):
+                    self.assertTrue("release install" in line or "argus-release-install" in line, line)
+
+    def test_every_line_mentioning_pull_names_the_release_install(self) -> None:
+        for number, line in enumerate(self.source.splitlines(), 1):
+            if "pull" in re.sub(r"pull request", "", line, flags=re.IGNORECASE).lower():
+                with self.subTest(line=number):
+                    self.assertTrue("release install" in line or "argus-release-install" in line, line)
+
+    def test_no_merge_and_pull_wording_remains(self) -> None:
+        self.assertNotIn("merge and pull", self.source.lower())
 
 
 if __name__ == "__main__":

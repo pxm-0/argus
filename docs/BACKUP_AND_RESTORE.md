@@ -184,21 +184,87 @@ workload dumps. Archives are age-encrypted to the public keys in
 
 - Retention: only `*-nightly.tar.age` is pruned (newest 14). Reason-named
   snapshots (`pre-deploy` and similar) are kept 60 days, or until pinned with a
-  `<archive>.pinned` file.
+  `<archive>.pinned` file. `-unverified` archives are reason-named for
+  retention (see "Unverified snapshots" below).
 - After a successful run, encrypted archives are mirrored (never plaintext) to
   `/var/backups/argus-snapshots-pull` (`oreo:oreo 0750`, files `0640`) so the Mac
   can pull without root. Create it once:
   The script creates and chowns it itself; no manual step is needed.
-- `/var/lib/argus/snapshot-last.json` (`{timestamp,size}`, `0644`) and
+- `/var/lib/argus/snapshot-last.json` (`{timestamp,size,m1Verified}`, `0644`) and
   `/var/lib/argus/backup-status.json` record freshness. The status file carries
   `staged_tar_verified` (the tar was verified before encryption) and
   `final_verified` (the final bytes were re-read; false for `.age`, because the
-  identity is never on the server). A failing run triggers
-  `argus-backup-snapshot-failure.service`, which writes `status: "failed"`.
+  identity is never on the server). A run that fails for any reason other than
+  `argus-m1-verify` (age, disk, sqlite integrity and so on) triggers
+  `argus-backup-snapshot-failure.service`, which writes `status: "failed"`. An
+  `argus-m1-verify` failure does not: it writes `status: "unverified"` and exits 0.
 - `--verify <file> [--identity <age identity>]` also compares against the previous
   snapshot in the same directory (`--previous FILE` to choose, `--no-compare` to
   skip) and fails if a `db/*` or `etc-argus/*` member disappeared or shrank by
   more than 50 percent. Run it from the Mac, which holds the identity.
+
+### Unverified snapshots
+
+A failing `argus-m1-verify` no longer aborts the run. The snapshot is still
+written, encrypted, mirrored and recorded, but marked unverified:
+
+- File name: `<stamp>-<reason>-unverified.tar.age` (reason cut to 29 characters
+  so the label stays within 40), for example `...-nightly-unverified.tar.age`.
+- The manifest gets `m1Verified: false` (`true` on success; `--verify` reads it,
+  and archives written before this change read as `true`). The member
+  `state/m1-verify.json` holds `{verified, exitCode, error}`, where `error` is the
+  last stderr line of the verifier. It lives only in the encrypted archive.
+- `snapshot-last.json` gains `m1Verified`. `backup-status.json` carries two
+  fields: `status` is `"unverified"` (instead of `"ok"`) and `m1_verified` is
+  `false` (`true` on a verified run).
+- The run exits 0, so `argus-backup-snapshot-failure.service` does not fire.
+  stderr gets `WARN argus-m1-verify failed; snapshot kept as unverified`, the
+  text output line ends with ` m1Verified=false`, and `--json` carries
+  `m1Verified`.
+- **An unverified archive must be investigated, not restored blindly.**
+  `--restore-plan` prints a warning for it.
+
+Authoritative record: the manifest `m1Verified` and the member
+`state/m1-verify.json`. The `-unverified` file name is only a hint, because an
+operator `--reason` may itself end in `-unverified` on a verified snapshot.
+
+Retention and diagnosis:
+
+- `-unverified` archives are reason-named: kept 60 days (or until pinned with
+  `<archive>.pinned`) and never counted among the newest 14 nightlies. While
+  verification keeps failing no new `-nightly.tar.age` is written, so the newest
+  14 verified nightlies are neither rotated out nor aged out (nightlies have no
+  age limit) and stay the last known-good copies, while `-unverified` archives
+  accumulate until the 60-day removal.
+- `argus-m1-verify` inspects the live M1 state under the root at run time, not
+  the copied members, so one unverified night can be transient (a write landing
+  mid-run). Rerunning the unit can produce a verified `<stamp>-nightly.tar.age`.
+- Run `scripts/argus-m1-verify` on the server, and read `state/m1-verify.json`
+  (decrypt on the Mac) for `exitCode` and the stderr line.
+- Find them with `scripts/argus-backup-snapshot --list` (names ending
+  `-unverified.tar[.age]`) and check one with `--verify <file>`, which reports
+  `m1Verified`. The next successful run overwrites `backup-status.json` back to
+  `status: "ok"` / `m1_verified: true`, so the status file is not a history; the
+  file names (kept 60 days on the server) record which nights were unverified.
+
+Manual runs change too: `scripts/argus-backup-snapshot` with any `--reason` (the
+bare command that `docs/RUNBOOKS/emergency-rollback.md` and
+`docs/RUNBOOKS/sudo-narrowing.md` tell the operator to run before a rollback or
+deploy) used to exit 1 and write nothing when `argus-m1-verify` failed. It now
+exits 0 with a `<stamp>-<reason>-unverified` archive. Exit status is therefore no
+longer proof of a good snapshot: look for the stderr `WARN argus-m1-verify failed;
+snapshot kept as unverified`, the ` m1Verified=false` suffix on the text line, or
+`m1Verified` in `--json` before relying on the snapshot for a rollback. The
+runbooks are unchanged; this note is the only place that says so.
+
+Monitoring blind spot (until the #409 alerting task lands): while verification
+keeps failing, `snapshot-last.json` keeps getting a fresh timestamp, and on the
+Mac `argus-backup-pull` still verifies the `-unverified.tar.age` with `--verify`
+(exit 0), records it in `SHA256SUMS`, counts it as the newest verified archive
+for its 36h staleness check and writes `.last-ok`. Neither freshness signal shows
+a problem. Only `backup-status.json` (`status: "unverified"`, `m1_verified:
+false`), the `-unverified` file name and the stderr WARN do. `argus-restore-drill`
+may also pick an unverified archive as "newest".
 
 Install:
 

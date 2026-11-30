@@ -68,6 +68,40 @@ class BoundaryTest(unittest.TestCase):
         self.assertEqual([], alerting.check_snapshot({"snapshotLast": {"timestamp": NOW - 5}}, NOW))
         self.assertEqual([], alerting.check_snapshot({"snapshotLast": {"timestamp": alerting.iso(NOW - 5)}}, NOW))
 
+    def test_snapshot_without_passing_m1_verification_pages(self) -> None:
+        fresh = lambda **extra: {"snapshotLast": {"timestamp": alerting.iso(NOW - 5), "size": 1, **extra}}
+        result = alerting.check_snapshot(fresh(m1Verified=False), NOW)
+        self.assertEqual([("snapshot-unverified", "page")], [(i["id"], i["severity"]) for i in result])
+        self.assertEqual([], alerting.check_snapshot(fresh(m1Verified=True), NOW))
+        self.assertEqual([], alerting.check_snapshot(fresh(), NOW))
+
+    def test_stale_snapshot_without_passing_m1_verification_reports_both(self) -> None:
+        stale = {"snapshotLast": {"timestamp": alerting.iso(NOW - 25 * HOUR), "size": 1, "m1Verified": False}}
+        self.assertEqual(["snapshot-stale", "snapshot-unverified"], ids(alerting.check_snapshot(stale, NOW)))
+
+    def test_unreadable_timestamp_without_passing_m1_verification_reports_both(self) -> None:
+        for stamp in ("garbage", None):
+            last = {"snapshotLast": {"timestamp": stamp, "m1Verified": False}}
+            self.assertEqual(["snapshot-stale", "snapshot-unverified"], ids(alerting.check_snapshot(last, NOW)))
+        self.assertEqual(["snapshot-stale"], ids(alerting.check_snapshot({"snapshotLast": {"timestamp": "garbage"}}, NOW)))
+
+    def test_only_a_boolean_false_marks_a_snapshot_unverified(self) -> None:
+        for value in ("false", None, 0, "", [], {}):
+            last = {"snapshotLast": {"timestamp": alerting.iso(NOW - 5), "m1Verified": value}}
+            self.assertEqual([], alerting.check_snapshot(last, NOW), repr(value))
+
+    def test_snapshot_finding_details_and_order_are_exact(self) -> None:
+        stale = {"snapshotLast": {"timestamp": alerting.iso(NOW - 25 * HOUR), "m1Verified": False}}
+        self.assertEqual(
+            [
+                ("snapshot-stale", "newest snapshot is 25.0h old (limit 24h)"),
+                ("snapshot-unverified", "newest snapshot was written without a passing M1 verification"),
+            ],
+            [(i["id"], i["detail"]) for i in alerting.check_snapshot(stale, NOW)],
+        )
+        unreadable = alerting.check_snapshot({"snapshotLast": {"m1Verified": False}}, NOW)
+        self.assertEqual("snapshot-last.json has no readable timestamp", unreadable[0]["detail"])
+
     def test_db_backup_limit_is_26_hours_and_failed_runs_are_left_to_failed_unit(self) -> None:
         backups = lambda age, result="success": {"dbBackups": {"kadath": {"result": result, "finishedAt": f"@{int(NOW - age)}"}}}
         self.assertEqual([], alerting.check_db_backups(backups(26 * HOUR), NOW))
@@ -320,6 +354,47 @@ class EngineTest(unittest.TestCase):
         fresh = {"smokeLatest": {"ok": True, "timestamp": alerting.iso(NOW)}}
         state, events = self.evaluate(fresh, state, NOW + 60)
         self.assertEqual(([], ["resolved"]), (state["alerts"], [e["event"] for e in events]))
+
+    def test_unverified_snapshot_opens_then_resolves_after_verified_run(self) -> None:
+        unverified = {"snapshotLast": {"timestamp": alerting.iso(NOW), "size": 1, "m1Verified": False}}
+        state, events = self.evaluate(unverified, {}, NOW)
+        self.assertEqual((["snapshot-unverified"], ["opened"]), (ids(state["alerts"]), [e["event"] for e in events]))
+        verified = {"snapshotLast": {"timestamp": alerting.iso(NOW + 60), "size": 1, "m1Verified": True}}
+        state, events = self.evaluate(verified, state, NOW + 60)
+        self.assertEqual(([], ["resolved"]), (state["alerts"], [e["event"] for e in events]))
+
+    def test_unverified_snapshot_alert_is_carried_when_the_snapshot_file_is_unknown(self) -> None:
+        unverified = {"snapshotLast": {"timestamp": alerting.iso(NOW), "m1Verified": False}}
+        state, _ = self.evaluate(unverified, {}, NOW)
+        carried, events = self.evaluate({"snapshotLast": None}, state, NOW + 60)
+        self.assertEqual([], events)
+        self.assertEqual(state["alerts"], carried["alerts"])
+
+    def test_repeated_unverified_runs_open_once_and_keep_since_and_ack(self) -> None:
+        unverified = lambda at: {"snapshotLast": {"timestamp": alerting.iso(at), "m1Verified": False}}
+        state, events = self.evaluate(unverified(NOW), {}, NOW)
+        self.assertEqual(["opened"], [e["event"] for e in events])
+        acked = {**state, "alerts": [{**state["alerts"][0], "acked": True}]}
+        state, events = self.evaluate(unverified(NOW + 60), acked, NOW + 60)
+        self.assertEqual([], events)
+        self.assertEqual((alerting.iso(NOW), True), (state["alerts"][0]["since"], state["alerts"][0]["acked"]))
+        state, events = self.evaluate({"snapshotLast": {"timestamp": alerting.iso(NOW + 120), "m1Verified": True}}, state, NOW + 120)
+        self.assertEqual(([], ["resolved"]), (state["alerts"], [e["event"] for e in events]))
+
+    def test_snapshot_file_read_through_the_real_reader_opens_only_on_boolean_false(self) -> None:
+        base = {"timestamp": alerting.iso(NOW), "size": 1}
+        cases = (
+            ('{"m1Verified": false}', ["snapshot-unverified"]),
+            ('{"m1Verified": true}', []),
+            ("{}", []),
+            ('{"m1Verified": "false"}', []),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot-last.json"
+            for extra, expected in cases:
+                path.write_text(json.dumps({**base, **json.loads(extra)}), encoding="utf-8")
+                state, _ = self.evaluate({"snapshotLast": sources.read_dict(path)}, {}, NOW)
+                self.assertEqual(expected, ids(state["alerts"]), extra)
 
     def test_details_never_carry_secrets(self) -> None:
         dirty = (
