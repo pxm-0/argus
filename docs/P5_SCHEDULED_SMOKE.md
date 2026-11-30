@@ -35,7 +35,10 @@ not send network alerts or call external services.
 
 Each server run also appends a row to `runtime/smoke/smoke-history.jsonl` (30-day cap, up to
 ten `FAIL`/`WARN` check names per row; offline runs are not recorded). Read it with
-`argus smoke status --last N`. Alerting on a failed or stale run is described in
+`argus smoke status --last N`. When the doctor audit fails, the smoke log carries one
+`DOCTOR fail <message>` line per failing doctor check. The scheduled run copies up to 20 of
+them (160 characters each) into a `doctorFailedChecks` field of both `latest.json` and the
+history row. Alerting on a failed or stale run is described in
 `docs/MONITORING.md`.
 
 ## Install
