@@ -81,16 +81,84 @@ class DatabaseBackupTest(unittest.TestCase):
         self.assertNotIn("POSTGRES_PASSWORD=", script)
 
     def test_database_lookup_includes_an_exited_container(self) -> None:
+        import unittest.mock as mock
         calls = []
-        original = module.text
-        module.text = lambda command, *_args: calls.append(command) or "postgres-1\n"
-        try:
+
+        def fake_run(command, **_kwargs):
+            calls.append(command)
+            return mock.Mock(returncode=0, stdout="postgres-1\n", stderr="")
+        with mock.patch.object(module.subprocess, "run", fake_run):
             self.assertEqual(
                 "postgres-1", module.container_name(module.SPECS["kadath"])
             )
-        finally:
-            module.text = original
         self.assertIn("--all", calls[0])
+        self.assertIn("unix:///var/lib/argus/personal-managed/docker.sock", calls[0])
+
+    def test_lookup_waits_for_the_cell_daemon_after_boot(self) -> None:
+        # At boot the Persistent timer can fire before the prod cell's rootless daemon is up.
+        import unittest.mock as mock
+        answers = [
+            mock.Mock(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon"),
+            module.subprocess.TimeoutExpired("docker", 60),
+            mock.Mock(returncode=0, stdout="", stderr=""),
+            mock.Mock(returncode=0, stdout="kadath-live-postgres-1\n", stderr=""),
+        ]
+
+        def fake_run(command, **_kwargs):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        sleeps = []
+        with mock.patch.object(module.subprocess, "run", fake_run), \
+                mock.patch.object(module.time, "sleep", sleeps.append):
+            self.assertEqual(
+                "kadath-live-postgres-1", module.container_name(module.SPECS["kadath"])
+            )
+        self.assertEqual([module.CONTAINER_POLL_SECONDS] * 3, sleeps)
+
+    def test_lookup_gives_up_at_the_deadline_naming_the_daemon_error(self) -> None:
+        import unittest.mock as mock
+        down = mock.Mock(returncode=1, stdout="", stderr="Cannot connect to the Docker daemon\n")
+        clock = iter([0, 300, 599, 600])
+        sleeps = []
+        with mock.patch.object(module.subprocess, "run", lambda command, **kw: down), \
+                mock.patch.object(module.time, "monotonic", lambda: next(clock)), \
+                mock.patch.object(module.time, "sleep", sleeps.append):
+            with self.assertRaisesRegex(
+                module.BackupError, "cell daemon: Cannot connect to the Docker daemon"
+            ):
+                module.container_name(module.SPECS["kadath"])
+        self.assertEqual(2, len(sleeps))
+
+    def test_two_database_containers_fail_without_waiting(self) -> None:
+        import unittest.mock as mock
+        two = mock.Mock(returncode=0, stdout="postgres-1\npostgres-2\n", stderr="")
+        with mock.patch.object(module.subprocess, "run", lambda command, **kw: two), \
+                mock.patch.object(module.time, "sleep", side_effect=AssertionError("must not wait")):
+            with self.assertRaisesRegex(module.BackupError, "ambiguous or absent"):
+                module.container_name(module.SPECS["kadath"])
+
+    def test_backup_waits_for_postgres_before_dumping(self) -> None:
+        # The lookup lists stopped containers, so after a boot the database may not be up yet.
+        import unittest.mock as mock
+        order = []
+
+        def fake_run(command, **kwargs):
+            order.append("dump" if "pg_dump" in command else "verify")
+            if "pg_dump" in command:
+                kwargs["stdout"].write(b"PGDMP")
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(module, "BACKUP_ROOT", Path(directory)), \
+                mock.patch.object(module.os, "geteuid", lambda: 0), \
+                mock.patch.object(module, "ensure_root_directory", lambda path: path.mkdir(parents=True, exist_ok=True)), \
+                mock.patch.object(module, "container_name", lambda _spec: "kadath-live-postgres-1"), \
+                mock.patch.object(module, "credentials", lambda _spec, _container: ("kadath", "kadath")), \
+                mock.patch.object(module, "wait_for_database", lambda *args: order.append(args[1:])), \
+                mock.patch.object(module, "require_owned_volume", lambda *_: {"ok": True}), \
+                mock.patch.object(module.subprocess, "run", fake_run):
+            module.backup("kadath")
+        self.assertEqual([("kadath-live-postgres-1", "kadath", "kadath"), "dump", "verify"], order)
 
     def test_postgres_identity_comes_from_the_exact_networkless_image(self) -> None:
         calls = []
@@ -403,9 +471,11 @@ class DatabaseBackupTest(unittest.TestCase):
                 module.container_name,
                 module.credentials,
                 module.require_owned_volume,
+                module.wait_for_database,
             )
             module.BACKUP_ROOT = Path(directory)
             module.subprocess.run = fake_run
+            module.wait_for_database = lambda *_args: None
             module.os.geteuid = lambda: 0
             module.ensure_root_directory = lambda path: path.mkdir(
                 parents=True, exist_ok=True
@@ -426,6 +496,7 @@ class DatabaseBackupTest(unittest.TestCase):
                     module.container_name,
                     module.credentials,
                     module.require_owned_volume,
+                    module.wait_for_database,
                 ) = originals
 
         dump, verify = calls
@@ -448,6 +519,7 @@ class DatabaseBackupTest(unittest.TestCase):
         self.assertIn("--workload %i", service)
         self.assertIn("Persistent=true", timer)
         self.assertIn("Unit=argus-workload-db-backup@%i.service", timer)
+        self.assertIn("OnFailure=argus-alert-unit@%n.service", service)
 
 
 if __name__ == "__main__":

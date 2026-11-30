@@ -36,6 +36,9 @@ SPECS = {
 RETAINED_COPIES = 14
 DUMP_TIMEOUT_SECONDS = 900
 REPAIR_TIMEOUT_SECONDS = 180
+# After a boot the Persistent timer can fire before the prod cell's rootless daemon and container are up.
+CONTAINER_WAIT_SECONDS = 600
+CONTAINER_POLL_SECONDS = 10
 IMAGE_ID_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 
 PULL_DIR = Path("/var/backups/argus-snapshots-pull")
@@ -114,26 +117,37 @@ def text(command: list[str], timeout: float | None = None) -> str:
 
 
 def container_name(spec: dict) -> str:
-    names = text(
-        [
-            *target_command(
-                str(spec["domain"]),
-                "ps",
-                "--all",
-                "--format",
-                "{{.Names}}",
-                "--filter",
-                f"label=com.docker.compose.project={spec['project']}",
-                "--filter",
-                f"label=com.docker.compose.service={spec['service']}",
+    """Return the one database container's name, waiting while the cell daemon is down or has none yet."""
+    deadline = time.monotonic() + CONTAINER_WAIT_SECONDS
+    while True:
+        try:
+            listing = subprocess.run(
+                target_command(
+                    str(spec["domain"]),
+                    "ps",
+                    "--all",
+                    "--format",
+                    "{{.Names}}",
+                    "--filter",
+                    f"label=com.docker.compose.project={spec['project']}",
+                    "--filter",
+                    f"label=com.docker.compose.service={spec['service']}",
+                ),
+                capture_output=True, text=True, check=False, timeout=60,
             )
-        ]
-    ).split()
-    if len(names) != 1:
-        raise BackupError(
-            f"database container for {spec['project']} is ambiguous or absent"
-        )
-    return names[0]
+            names = listing.stdout.split()
+            daemon_error = (listing.stderr.strip()[-200:] or f"exit {listing.returncode}") if listing.returncode else ""
+        except subprocess.TimeoutExpired:  # a daemon still restoring containers can accept and not answer
+            names, daemon_error = [], "docker ps timed out"
+        if not daemon_error and len(names) == 1:
+            return names[0]
+        # More than one match is a misconfiguration that waiting cannot fix.
+        if len(names) > 1 or time.monotonic() >= deadline:
+            detail = f" (cell daemon: {daemon_error})" if daemon_error else ""
+            raise BackupError(
+                f"database container for {spec['project']} is ambiguous or absent{detail}"
+            )
+        time.sleep(CONTAINER_POLL_SECONDS)
 
 
 def database_mount(spec: dict, container: str) -> dict:
@@ -625,6 +639,8 @@ def backup(workload: str, recipient_file: Path | None = None) -> dict:
     ensure_root_directory(directory)
     container = container_name(spec)
     role, database = credentials(spec, container)
+    # The lookup includes stopped containers, so after a boot this one may not accept pg_dump yet.
+    wait_for_database(spec, container, role, database)
     require_owned_volume(workload, container)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     artifact = directory / f"{workload}-{stamp}.dump"
