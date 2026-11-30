@@ -113,6 +113,13 @@ Run the normal backup service only after the repair command reports
 volume; the script refuses any volume that is not discovered from the selected
 database service.
 
+The timer is `Persistent=true`, so after a boot it can fire before the prod
+cell's rootless daemon is up. The script then polls for up to 10 minutes for
+the one database container, then waits for PostgreSQL readiness before the
+dump; two matching containers fail at once. A failed run starts
+`argus-alert-unit@` through the service's `OnFailure=`, so a miss alerts at
+once instead of as `db-backup-stale` 26 h later.
+
 Install the schedule per workload:
 
 ```bash
