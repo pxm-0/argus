@@ -72,12 +72,14 @@
   "backup": {
     "backupAllowed": false,
     "restoreAllowed": false,
-    "status": "planned",
+    "status": "ok",
     "source": false,
     "env": false,
-    "namedVolumes": [],
+    "namedVolumes": [
+      "argus_m5_stage_hastur_data_26dd73a57337"
+    ],
     "bindMounts": [
-      "/home/oreo/hastur/data"
+      "/etc/argus/workload-credentials/hastur"
     ],
     "database": {
       "type": "none",
@@ -85,23 +87,22 @@
       "restoreCommand": ""
     },
     "destination": "/srv/argus/runtime/backups/hastur",
+    "applicationDestination": "/var/backups/argus-m5-workload-files/hastur",
     "retention": {
-      "keepLast": 5
+      "keepLast": 14
     },
-    "restoreTested": false,
-    "lastBackupAt": "",
-    "lastRestoreTestAt": "",
+    "restoreTested": true,
+    "lastBackupAt": "2026-11-30T02:39:05Z",
+    "lastRestoreTestAt": "2026-11-30T07:08:26Z",
     "exclusions": [
       "/home/oreo/.ssh",
-      "/home/oreo/hastur/auth",
-      "/home/oreo/hastur/.env",
       "env values",
-      "SSH keys",
-      "auth secrets"
+      "SSH keys"
     ],
     "requirements": [
       "Explicit operator approval required before backing up sensitive data.",
-      "SSH/auth paths must remain excluded unless separately approved.",
+      "argus-hastur-backup.timer owns backup execution daily; Argus records the contract but exposes no dashboard backup action.",
+      "The sealed credentials directory is archived as the hastur-auth part (since #462, installed with operator approval on 2026-11-25): root-only on the server and age-encrypted in the pull directory.",
       "Restore drill must use isolated paths and never overwrite live auth data."
     ]
   },

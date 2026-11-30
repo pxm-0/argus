@@ -49,7 +49,8 @@ scripts that create the archives:
   reason-named snapshots 60 days or until pinned. See
   [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md).
 - Kadath dumps in the pull dir: newest 14. Hastur: one encrypted copy of each
-  archive (frozen workload).
+  part (`hastur-data`, `hastur-auth`), replaced by the daily run; the server keeps
+  the newest 14 of each part in `/var/backups/argus-m5-workload-files/hastur`.
 - `nodens` is static: it is covered by its image pin plus git, so it has no
   backup artifacts.
 - The `/var/backups/argus-m5-workload-staging` staging area is about 20 GB. It

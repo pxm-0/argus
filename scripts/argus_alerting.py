@@ -111,8 +111,7 @@ def check_snapshot(inputs: Inputs, now: float) -> list[Finding] | None:
     return findings
 
 
-def check_db_backups(inputs: Inputs, now: float) -> list[Finding] | None:
-    backups = inputs.get("dbBackups")
+def _stale_backups(backups: Any, now: float, alert_prefix: str, artifact: str) -> list[Finding] | None:
     if not isinstance(backups, dict):
         return None
     findings: list[Finding] = []
@@ -121,8 +120,16 @@ def check_db_backups(inputs: Inputs, now: float) -> list[Finding] | None:
         if finished is None or item.get("result") != "success":
             continue  # a failed run is the failed-unit check's job; a never-run unit has no age yet
         if now - finished > DB_BACKUP_MAX_AGE:
-            findings.append(finding(f"db-backup-stale:{name}", PAGE, f"last successful dump is {_hours(now - finished)} old (limit 26h)"))
+            findings.append(finding(f"{alert_prefix}:{name}", PAGE, f"last successful {artifact} is {_hours(now - finished)} old (limit 26h)"))
     return findings
+
+
+def check_db_backups(inputs: Inputs, now: float) -> list[Finding] | None:
+    return _stale_backups(inputs.get("dbBackups"), now, "db-backup-stale", "dump")
+
+
+def check_file_backups(inputs: Inputs, now: float) -> list[Finding] | None:
+    return _stale_backups(inputs.get("fileBackups"), now, "file-backup-stale", "archive")
 
 
 def next_health_failures(previous: dict[str, int], probes: dict[str, dict] | None) -> dict[str, int]:
@@ -234,6 +241,7 @@ CHECKS: tuple[tuple[Callable[[Inputs, float], list[Finding] | None], str], ...] 
     (check_smoke, "smoke-"),
     (check_snapshot, "snapshot-"),
     (check_db_backups, "db-backup-"),
+    (check_file_backups, "file-backup-"),
     (check_health, "health:"),
     (check_stale_containers, "container-exited:"),
     (check_disk, "disk-"),

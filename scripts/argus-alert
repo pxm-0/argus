@@ -33,6 +33,7 @@ from argus_common import audit, root
 
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str] | None"]
 DB_BACKUP_UNIT = "argus-workload-db-backup@{name}.service"
+FILE_BACKUP_UNITS = {"hastur": "argus-hastur-backup.service"}
 TYPED_DOMAINS = {"personal-managed", "personal-sandbox", "work-sandbox"}
 
 
@@ -60,13 +61,29 @@ def failed_units(run: Run) -> list[str] | None:
 
 
 def db_backups(run: Run, names: list[str]) -> dict[str, dict] | None:
+    return unit_runs(run, {name: DB_BACKUP_UNIT.format(name=name) for name in names})
+
+
+def file_backups(run: Run) -> dict[str, dict] | None:
+    return unit_runs(run, FILE_BACKUP_UNITS)
+
+
+def unit_runs(run: Run, units: dict[str, str]) -> dict[str, dict] | None:
+    """Last result and finish time of each oneshot backup unit."""
     found: dict[str, dict] = {}
-    for name in names:
-        result = run(["systemctl", "show", "--timestamp=unix", "-p", "Result", "-p", "InactiveEnterTimestamp", DB_BACKUP_UNIT.format(name=name)])
+    for name, unit in units.items():
+        result = run(["systemctl", "show", "--timestamp=unix", "-p", "Result", "-p", "InactiveEnterTimestamp", unit])
         if not _ok(result):
             continue
         values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-        found[name] = {"result": values.get("Result", ""), "finishedAt": values.get("InactiveEnterTimestamp") or None}
+        finished = values.get("InactiveEnterTimestamp") or None
+        if finished is None:
+            # A reboot clears the service's finish time; the Persistent timer's last trigger survives it, so a
+            # unit that never runs again after a boot still ages out instead of counting as never-run.
+            timer = run(["systemctl", "show", "--timestamp=unix", "-p", "LastTriggerUSec", unit.removesuffix(".service") + ".timer"])
+            if _ok(timer):
+                finished = timer.stdout.strip().removeprefix("LastTriggerUSec=") or None
+        found[name] = {"result": values.get("Result", ""), "finishedAt": finished}
     return found or None
 
 
@@ -248,6 +265,7 @@ def collect_inputs(repo: Path, previous_failures: dict[str, int], run: Run = run
         "smokeLatest": sources.smoke_latest(repo),
         "snapshotLast": sources.read_dict(sources.snapshot_last_path()),
         "dbBackups": db_backups(run, names),
+        "fileBackups": file_backups(run),
         "probes": probes,
         "healthFailures": next_health_failures(previous_failures, probes),
         "healthSeverity": {item["id"]: item["severity"] for item in workloads},

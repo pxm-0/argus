@@ -6,9 +6,9 @@ every new archive with `argus-backup-snapshot --verify --identity <age key>`, mo
 quarantine/ (never deletes unverified data), records SHA256SUMS + verify.log, applies Mac retention
 (newest 30 *-nightly archives, every reason-named archive kept) and writes .last-ok.
 
-Also pulls PR3's other off-host copies: hastur `<name>-<stamp>.tar.gz.age` (verified by streaming `age -d | tar`,
-newest copy per name kept) and kadath `<workload>-<stamp>.dump.age` (verified as a complete pg_dump custom file,
-newest 14 per workload kept). Only environment-independent corruption quarantines a file; a missing `age`, wrong
+Also pulls PR3's other off-host copies: hastur `<workload>-<part>-<stamp>.tar.gz.age` (verified by streaming
+`age -d | tar`, newest copy per name kept) and kadath `<workload>-<stamp>.dump.age` (verified as a complete pg_dump
+custom file, newest 14 per workload kept). Every one of those names is daily, so each has the staleness limit. Only environment-independent corruption quarantines a file; a missing `age`, wrong
 key or unwritable scratch dir is a transient failure retried on the next run.
 
 Exit codes: 0 ok, 1 verification/rsync failure, 3 newest verified archive older than the limit,
@@ -42,6 +42,9 @@ UNREACHABLE = {10, 30, 35, 255}
 REASON = r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}"  # as PR3's REASON_RE: names are server-chosen, so stay strict
 STAMP_RE = re.compile(rf"^(\d{{8}}T\d{{6}}Z)-({REASON})\.tar(\.age)?\Z")
 AUX_RE = re.compile(rf"^({REASON})-(\d{{8}}T\d{{6}}Z)\.(tar\.gz|dump)\.age\Z")
+# shortcut: hastur copies made before #410 are named data-/auth-<stamp>; they group with the renamed parts so
+# retention replaces them. Remove after 2026-12-31, once no such copy is left on any Mac.
+LEGACY_AUX = {"data": "hastur-data", "auth": "hastur-auth"}
 TRANSIENT_MARKERS = ("not writable", "No such file", "Permission denied", "No space left", "pass --identity")
 REMOTE_RE = re.compile(r"^([A-Za-z0-9_.@-]+):(?!/{2})")  # host:path, not a local path with a colon
 
@@ -61,7 +64,7 @@ def stamp_of(name: str) -> dt.datetime | None:
 def aux_group(name: str) -> tuple[str, str] | None:
     """(workload-or-name, kind) for a hastur/kadath copy, else None."""
     match = AUX_RE.match(name)
-    return (match.group(1), match.group(3)) if match else None
+    return (LEGACY_AUX.get(match.group(1), match.group(1)), match.group(3)) if match else None
 
 
 def is_nightly(name: str) -> bool:
@@ -296,15 +299,15 @@ def run(args: argparse.Namespace) -> int:
     stale = age_hours is None or age_hours > args.max_age_hours
     if stale:
         detail = "no verified archive" if age_hours is None else f"{newest} is {age_hours:.0f}h old"
-    else:  # kadath dumps are nightly too; hastur is frozen so it has no freshness limit
-        newest_dump = {}
+    else:  # kadath dumps and both hastur parts are daily too, so each name has the same limit
+        newest_copy = {}
         for name in sums:
-            if (group := aux_group(name)) and group[1] == "dump" and (dest / name).is_file():
-                newest_dump[group[0]] = max(name, newest_dump.get(group[0], name), key=stamp_of)
-        old = {w: (now_utc() - stamp_of(n)).total_seconds() / 3600 for w, n in newest_dump.items()}
+            if (group := aux_group(name)) and (dest / name).is_file():
+                newest_copy[group[0]] = max(name, newest_copy.get(group[0], name), key=stamp_of)
+        old = {w: (now_utc() - stamp_of(n)).total_seconds() / 3600 for w, n in newest_copy.items()}
         late = sorted(w for w, hours in old.items() if hours > args.max_age_hours)
         stale = bool(late)
-        detail = f"kadath dump(s) stale for {', '.join(late)}"
+        detail = f"off-host copy stale for {', '.join(late)}"
     if stale:
         notify(f"Off-host backup stale: {detail} (limit {args.max_age_hours}h)", not args.no_notify)
 

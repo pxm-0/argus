@@ -108,14 +108,22 @@ class EncryptedDumpFlowTests(unittest.TestCase):
         for source, name in ((data, "records.json"), (auth, "session.json")):
             source.mkdir()
             (source / name).write_text("{}")
+        self.pull.mkdir()
+        # Copies published before #410 used <part>-<stamp>; the first renamed run replaces them.
+        for legacy in ("data-20261130T023905Z.tar.gz.age", "auth-20261130T023905Z.tar.gz.age"):
+            (self.pull / legacy).write_bytes(b"AGE:old")
+        (self.pull / "kadath-20261130T023600Z.dump.age").write_bytes(b"AGE:dump")
         with mock.patch.object(module, "PULL_DIR", self.pull), mock.patch.object(module, "BACKUP_ROOT", self.base / "b"), \
                 mock.patch.object(module, "SPECS", {"hastur": {"data": data, "auth": auth}}), \
                 mock.patch.object(module, "ensure_root_directory", lambda p: p.mkdir(parents=True, exist_ok=True)):
             first = module.backup("hastur", self.recipients)
             time.sleep(1.1)
             second = module.backup("hastur", self.recipients)
+        self.assertIn("data-20261130T023905Z.tar.gz.age", first["artifacts"][0]["encryptedCopy"]["pruned"])
         names = sorted(p.name for p in self.pull.iterdir())
-        self.assertEqual(len(names), 2, names)  # exactly one copy each of data and auth
+        self.assertEqual(len(names), 3, names)  # exactly one copy each of data and auth, and the dump untouched
+        self.assertIn("kadath-20261130T023600Z.dump.age", names)
+        self.assertEqual(["hastur-auth", "hastur-data"], sorted(n.rsplit("-", 1)[0] for n in names if n.startswith("hastur-")))
         for item in second["artifacts"]:
             copy = Path(item["encryptedCopy"]["path"])
             self.assertTrue(copy.read_bytes().startswith(b"AGE:"))

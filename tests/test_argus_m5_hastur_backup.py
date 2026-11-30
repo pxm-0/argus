@@ -150,6 +150,20 @@ class HasturBackupTest(unittest.TestCase):
                 self.assertEqual(14, len(list(root.glob(f"{part}-202612*.tar.gz"))))
             self.assertTrue((root / "data-unstamped.tar.gz").exists())
 
+    def test_pruning_counts_pre_rename_archives_with_the_renamed_part(self) -> None:
+        # Before #410 archives were <part>-<stamp>; they must age out with <workload>-<part>, not pile up.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "hastur"
+            root.mkdir()
+            old = [f"data-202611{day:02d}T023500Z.tar.gz" for day in range(20, 30)]
+            new = [f"hastur-data-202612{day:02d}T023500Z.tar.gz" for day in range(1, 6)]
+            for name in old + new + ["auth-20261114T210706Z.tar.gz"]:
+                (root / name).write_text("x")
+            removed = module.prune(root, 14)
+            self.assertEqual(sorted(old[:1]), sorted(removed))
+            self.assertTrue((root / "auth-20261114T210706Z.tar.gz").exists())
+            self.assertEqual(14, len(list(root.glob("*data-*.tar.gz"))))
+
     def test_archive_is_verified_before_it_counts(self) -> None:
         script = SCRIPT.read_text()
         self.assertIn("getmembers", script)
@@ -158,7 +172,7 @@ class HasturBackupTest(unittest.TestCase):
     def test_missing_source_path_fails_loudly(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(module.BackupError):
-                module.archive_one(Path(directory) / "missing", Path(directory), "data", "stamp")
+                module.archive_one(Path(directory) / "missing", Path(directory), "hastur-data", "stamp", "data")
 
     def test_backup_writes_both_archives_and_prunes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -191,9 +205,15 @@ class HasturBackupTest(unittest.TestCase):
                 ) = originals
 
             self.assertTrue(result["verified"])
-            self.assertEqual({"data", "auth"}, {a["name"] for a in result["artifacts"]})
+            self.assertEqual({"hastur-data", "hastur-auth"}, {a["name"] for a in result["artifacts"]})
             for artifact in result["artifacts"]:
-                self.assertTrue(Path(artifact["artifactPath"]).exists())
+                path = Path(artifact["artifactPath"])
+                self.assertRegex(path.name, rf"^{artifact['name']}-\d{{8}}T\d{{6}}Z\.tar\.gz$")
+                self.assertTrue(path.exists())
+            # The restore layout is unchanged: the tar holds the part's directory, not the file prefix.
+            auth = next(a for a in result["artifacts"] if a["name"] == "hastur-auth")
+            with module.tarfile.open(auth["artifactPath"]) as tar:
+                self.assertIn("auth/session.json", tar.getnames())
 
     def test_units_are_root_owned_and_paired(self) -> None:
         service = (ROOT / "templates" / "systemd" / "argus-hastur-backup.service").read_text()
