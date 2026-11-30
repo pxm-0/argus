@@ -14,12 +14,16 @@ import argus_domains
 from argus_common import audit, now, root
 
 
-SUMMARY = re.compile(r"Smoke summary: (?P<failures>\d+) failure\(s\), (?P<warnings>\d+) warning\(s\)")
+SUMMARY = re.compile(
+    r"^Smoke summary: (?P<failures>\d+) failure\(s\), (?P<warnings>\d+) warning\(s\)", re.MULTILINE
+)
 ROOTLESS_PROBE_ROOT = Path("/run/argus-rootless-runtime-probe")
 ROOTLESS_DOMAINS = argus_domains.ids(rootless=True)
 ROOTLESS_PROBE_MAX_AGE_SECONDS = 900
 HISTORY_RETENTION_SECONDS = 30 * 86400
 HISTORY_FAILED_CHECKS = 10
+HISTORY_DOCTOR_FAILED_CHECKS = 20
+DOCTOR_FAIL_PREFIX = "DOCTOR fail "
 
 
 def parse_summary(output: str) -> tuple[int, int]:
@@ -33,6 +37,13 @@ def failed_checks(output: str) -> list[str]:
     """FAIL/WARN lines of the smoke output, so a transient failure stays diagnosable after latest.log is rewritten."""
     lines = [line.strip()[:160] for line in output.splitlines() if line.startswith(("FAIL ", "WARN "))]
     return lines[:HISTORY_FAILED_CHECKS]
+
+
+def doctor_failed_checks(output: str) -> list[str]:
+    """Names of the failing doctor checks that the smoke test printed as `DOCTOR fail <message>` lines."""
+    names = [line[len(DOCTOR_FAIL_PREFIX) :].strip() for line in output.splitlines() if line.startswith(DOCTOR_FAIL_PREFIX)]
+    rows = [name[:160].rstrip() for name in names if name]
+    return rows[:HISTORY_DOCTOR_FAILED_CHECKS]
 
 
 def append_history(path: Path, row: dict, current: float) -> None:
@@ -118,6 +129,7 @@ def main() -> int:
     rootless_probe = {"ok": True, "domains": [], "skipped": True} if args.offline else rootless_probe_status()
     ok = result.returncode == 0 and failures == 0 and warnings == 0 and rootless_probe["ok"]
 
+    doctor_failures = doctor_failed_checks(result.stdout)
     args.log_dir.mkdir(parents=True, exist_ok=True)
     (args.log_dir / "latest.log").write_text(result.stdout)
     status = {
@@ -128,6 +140,7 @@ def main() -> int:
         "failures": failures,
         "warnings": warnings,
         "rootlessRuntimeProbe": rootless_probe,
+        "doctorFailedChecks": doctor_failures,
         "log": str(args.log_dir / "latest.log"),
     }
     (args.log_dir / "latest.json").write_text(json.dumps(status, indent=2, sort_keys=True) + "\n")
@@ -142,6 +155,7 @@ def main() -> int:
                 "warnings": warnings,
                 "rootlessRuntimeProbeOk": rootless_probe["ok"],
                 "failedChecks": failed_checks(result.stdout),
+                "doctorFailedChecks": doctor_failures,
             },
             time.time(),
         )

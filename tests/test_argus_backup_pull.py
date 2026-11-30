@@ -194,6 +194,12 @@ class BackupPullTests(PullFixture):
         self.assertEqual(0, again.returncode, again.stderr)
         self.assertFalse((self.dest / names[0]).exists(), "pruned archive must not be pulled again")
 
+    def test_unverified_nightly_name_has_a_stamp_but_is_not_nightly(self) -> None:
+        module = load_script("argus-backup-pull")
+        name = f"{stamp(1)}-nightly-unverified.tar.age"
+        self.assertIsNotNone(module.stamp_of(name))
+        self.assertFalse(module.is_nightly(name))
+
     def test_missing_identity_fails_before_touching_anything(self) -> None:
         self.identity.unlink()
         result = self.pull()

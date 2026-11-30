@@ -153,12 +153,19 @@ def collect(root: Path, etc_dir: Path, state_dir: Path, workdir: Path, reason: s
 
     verifier = root / "scripts" / "argus-m1-verify"
     # the tracked script is not executable (mode 100644); run it like the docs do
-    result = run([sys.executable, str(verifier), "--root", str(root)])
-    if result.returncode != 0:
-        raise SnapshotError("argus-m1-verify failed; snapshot aborted (fix M1 state or investigate first)")
+    # errors="replace": a non-UTF-8 byte from a failing verifier must not abort the snapshot
+    result = run([sys.executable, str(verifier), "--root", str(root)], errors="replace")
+    m1_verified = result.returncode == 0
+    if m1_verified:
+        verify_text = result.stdout
+    else:
+        # on failure keep no verifier stdout: only the exit code and the last non-empty stderr line
+        stderr_lines = [line.strip() for line in result.stderr.splitlines() if line.strip()]
+        verify_text = json.dumps({"verified": False, "exitCode": result.returncode,
+                                  "error": (stderr_lines[-1] if stderr_lines else "")[:200]}, sort_keys=True) + "\n"
     verify_path = workdir / "state" / "m1-verify.json"
     verify_path.parent.mkdir(parents=True, exist_ok=True)
-    verify_path.write_text(result.stdout)
+    verify_path.write_text(verify_text)
     record("state/m1-verify.json", verify_path)
 
     commands: dict[str, str] = {}
@@ -178,7 +185,7 @@ def collect(root: Path, etc_dir: Path, state_dir: Path, workdir: Path, reason: s
 
     return {
         "version": 1, "createdAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "reason": reason, "commands": commands, "members": members,
+        "reason": reason, "commands": commands, "members": members, "m1Verified": m1_verified,
     }
 
 
@@ -276,7 +283,7 @@ def _verify_archive(path: Path, identity: Path | None) -> dict:
     with path.open("rb") as raw:
         fingerprint = sha256_stream(raw)
     return {"archive": str(path), "sha256": fingerprint, "members": len(expected), "reason": manifest["reason"],
-            "createdAt": manifest["createdAt"], "manifest": manifest}
+            "createdAt": manifest["createdAt"], "m1Verified": manifest.get("m1Verified", True) is True, "manifest": manifest}
 
 
 def age_encrypt(plain: Path, recipients_file: Path, destination: Path) -> None:
@@ -413,14 +420,18 @@ def create(args: argparse.Namespace) -> dict:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(args.out_dir, 0o700)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    final = args.out_dir / f"{stamp}-{args.reason}.tar{'.age' if recipients_file else ''}"
-    if final.exists():
-        raise SnapshotError(f"snapshot already exists: {final.name}")
+    suffix = f".tar{'.age' if recipients_file else ''}"
+    # unverified names are reason-named (not '-nightly'), so prune() keeps them 60 days and never counts them as nightlies
+    candidates = {True: f"{stamp}-{args.reason}{suffix}", False: f"{stamp}-{args.reason[:29]}-unverified{suffix}"}
+    for candidate in candidates.values():
+        if (args.out_dir / candidate).exists():
+            raise SnapshotError(f"snapshot already exists: {candidate}")
     old_umask = os.umask(0o077)
     try:
         with tempfile.TemporaryDirectory(prefix="argus-snap-", dir=args.out_dir) as scratch:
             work = Path(scratch)
             manifest = collect(args.root, args.etc_dir, args.state_dir, work / "files", args.reason)
+            final = args.out_dir / candidates[manifest["m1Verified"]]
             plain = work / "snapshot.tar"
             write_tar(plain, work / "files", manifest)
             verify_archive(plain)  # fail closed before encrypting or publishing anything
@@ -440,13 +451,14 @@ def create(args: argparse.Namespace) -> dict:
     mirrored = mirror_to_pull_dir(args.out_dir, pull_dir, getattr(args, "pull_owner", PULL_OWNER)) if pull_dir else []
     size = final.stat().st_size
     stamp_now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    atomic_write_json(args.state_dir / "snapshot-last.json", {"timestamp": stamp_now, "size": size})
+    m1_verified = manifest["m1Verified"]
+    atomic_write_json(args.state_dir / "snapshot-last.json", {"timestamp": stamp_now, "size": size, "m1Verified": m1_verified})
     atomic_write_json(args.state_dir / "backup-status.json", {
-        "status": "ok", "timestamp": stamp_now, "archive": final.name, "size": size,
+        "status": "ok" if m1_verified else "unverified", "timestamp": stamp_now, "archive": final.name, "size": size,
         "encrypted": bool(recipients_file), "pull_mirrored": bool(pull_dir) and bool(recipients_file),
-        "staged_tar_verified": True, "final_verified": not recipients_file})
+        "staged_tar_verified": True, "final_verified": not recipients_file, "m1_verified": m1_verified})
     return {"archive": str(final), "sha256": fingerprint, "encrypted": bool(recipients_file),
-            "members": len(manifest["members"]), "size": size,
+            "members": len(manifest["members"]), "size": size, "m1Verified": m1_verified,
             # Final bytes are only re-read for plaintext; encrypted needs --verify --identity.
             "final_verified": not recipients_file, "staged_tar_verified": True,
             "pruned": removed, "mirrored": mirrored,
@@ -465,6 +477,8 @@ def restore_plan(info: dict) -> str:
     manifest = info["manifest"]
     dbs = sorted(m for m in manifest["members"] if m.startswith("db/"))
     lines = [f"RESTORE PLAN for {info['archive']} (sha256 {info['sha256']}, created {info['createdAt']}, reason {info['reason']})",
+             *(["WARNING: UNVERIFIED snapshot (argus-m1-verify failed when it was taken): investigate state/m1-verify.json "
+                "and the M1 state first; do not restore this blindly."] if not info["m1Verified"] else []),
              "This prints steps only; nothing is restored by this command.", "",
              "1. Verify:   scripts/argus-backup-snapshot --verify <file> [--identity <age identity>]",
              "2. Stage:    mkdir -m 700 /root/argus-restore, then",
@@ -521,15 +535,20 @@ def main() -> int:
         elif args.verify:
             info = verify_archive(args.verify, args.identity, args.previous, compare=not args.no_compare)
             info.pop("manifest")
-            print(json.dumps(info, indent=2) if args.json else f"OK {info['archive']} members={info['members']} sha256={info['sha256']}")
+            unverified_note = "" if info["m1Verified"] else " m1Verified=false"
+            print(json.dumps(info, indent=2) if args.json else
+                  f"OK {info['archive']} members={info['members']} sha256={info['sha256']}{unverified_note}")
         elif args.restore_plan:
             info = verify_archive(args.restore_plan, args.identity)
             print(restore_plan(info))
         else:
             result = create(args)
+            if not result["m1Verified"]:
+                print("WARN argus-m1-verify failed; snapshot kept as unverified", file=sys.stderr)
+            unverified_note = "" if result["m1Verified"] else " m1Verified=false"
             print(json.dumps(result, indent=2) if args.json else
                   f"SNAPSHOT {result['archive']} sha256={result['sha256']} members={result['members']} "
-                  f"encrypted={result['encrypted']} pruned={len(result['pruned'])}")
+                  f"encrypted={result['encrypted']} pruned={len(result['pruned'])}{unverified_note}")
     except (SnapshotError, OSError, sqlite3.Error) as exc:
         print(f"ERROR {exc}", file=sys.stderr)
         return 1

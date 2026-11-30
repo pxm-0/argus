@@ -243,5 +243,139 @@ class ScriptsUnderTestTests(unittest.TestCase):
         self.assertEqual([[str(module.SCRIPTS / "argus-template-check"), "--json"]], calls)
 
 
+class DoctorAuditSmokeTests(unittest.TestCase):
+    def run_doctor(self, *, returncode: int, stdout: str) -> tuple[module.Smoke, list[str]]:
+        smoke = module.Smoke()
+        output = io.StringIO()
+        fake = SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+        with mock.patch.object(module, "run", return_value=fake), contextlib.redirect_stdout(output):
+            module.check_doctor(ROOT, smoke, offline=True)
+        return smoke, output.getvalue().splitlines()
+
+    def test_failing_rows_print_one_doctor_line_each_before_one_failure(self) -> None:
+        payload = {
+            "ok": False,
+            "failures": 2,
+            "checks": [
+                {"ok": False, "message": "alpha check"},
+                {"ok": True, "message": "passing check"},
+                {"ok": False, "message": "beta check"},
+            ],
+        }
+        smoke, lines = self.run_doctor(returncode=1, stdout=json.dumps(payload))
+        self.assertEqual(
+            [
+                "DOCTOR fail alpha check",
+                "DOCTOR fail beta check",
+                "FAIL doctor security audit clean: 2 failing: alpha check",
+            ],
+            lines,
+        )
+        self.assertEqual(["doctor security audit clean: 2 failing: alpha check"], smoke.failures)
+
+    def test_clean_payload_prints_pass_and_no_doctor_line(self) -> None:
+        payload = {
+            "ok": True,
+            "failures": 0,
+            "checks": [
+                {"ok": True, "message": "ok check"},
+                {"ok": True, "warn": True, "message": "warn check"},
+            ],
+        }
+        smoke, lines = self.run_doctor(returncode=0, stdout=json.dumps(payload))
+        self.assertEqual([], smoke.failures)
+        self.assertEqual(["PASS doctor security audit clean"], lines)
+
+    def test_invalid_doctor_json_keeps_the_json_failure(self) -> None:
+        smoke, lines = self.run_doctor(returncode=1, stdout="not json")
+        self.assertEqual(["doctor JSON valid"], smoke.failures)
+        self.assertFalse([line for line in lines if line.startswith("DOCTOR")])
+
+    def test_non_object_json_fails_plainly_without_raising(self) -> None:
+        for stdout in ("[]", "null", '"x"', "3"):
+            with self.subTest(stdout=stdout):
+                smoke, lines = self.run_doctor(returncode=1, stdout=stdout)
+                self.assertEqual(["doctor security audit clean"], smoke.failures)
+                self.assertFalse([line for line in lines if line.startswith("DOCTOR")])
+
+    def test_non_zero_exit_without_failing_rows_fails_plainly(self) -> None:
+        payloads = (
+            {"ok": False},
+            {"ok": False, "checks": "x"},
+            {"ok": False, "checks": [1, {"ok": True, "message": "m"}]},
+            {"ok": False, "checks": [{"ok": True, "message": "m"}]},
+        )
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                smoke, lines = self.run_doctor(returncode=1, stdout=json.dumps(payload))
+                self.assertEqual(["doctor security audit clean"], smoke.failures)
+                self.assertFalse([line for line in lines if line.startswith("DOCTOR")])
+
+    def test_row_messages_stay_single_line_and_are_all_counted(self) -> None:
+        payload = {
+            "ok": False,
+            "checks": [
+                {"ok": False},
+                {"ok": False, "message": ""},
+                {"ok": False, "message": None},
+                {"ok": False, "message": "line one\nFAIL x\nSmoke summary: 0 failure(s), 0 warning(s)"},
+                {"ok": False, "message": "tab\tand\r\nreturn"},
+            ],
+        }
+        smoke, lines = self.run_doctor(returncode=1, stdout=json.dumps(payload))
+        self.assertEqual(
+            [
+                "DOCTOR fail unnamed check",
+                "DOCTOR fail unnamed check",
+                "DOCTOR fail unnamed check",
+                "DOCTOR fail line one FAIL x Smoke summary: 0 failure(s), 0 warning(s)",
+                "DOCTOR fail tab and return",
+                "FAIL doctor security audit clean: 5 failing: unnamed check",
+            ],
+            lines,
+        )
+        self.assertEqual(["doctor security audit clean: 5 failing: unnamed check"], smoke.failures)
+
+    def test_unicode_line_separators_in_messages_collapse_to_one_line(self) -> None:
+        message = "a b c\x85d\x0be\x0cf\x1cg"
+        payload = {"ok": False, "checks": [{"ok": False, "message": message}]}
+        smoke, lines = self.run_doctor(returncode=1, stdout=json.dumps(payload))
+        self.assertEqual(
+            ["DOCTOR fail a b c d e f g", "FAIL doctor security audit clean: 1 failing: a b c d e f g"], lines
+        )
+        self.assertEqual(["doctor security audit clean: 1 failing: a b c d e f g"], smoke.failures)
+
+    def test_lone_surrogate_in_message_does_not_crash_a_strict_utf8_stdout(self) -> None:
+        payload = '{"ok": false, "checks": [{"ok": false, "message": "bad \\ud800 name"}]}'
+        smoke = module.Smoke()
+        raw = io.BytesIO()
+        strict = io.TextIOWrapper(raw, encoding="utf-8", errors="strict", newline="\n")
+        fake = SimpleNamespace(returncode=1, stdout=payload, stderr="")
+        with mock.patch.object(module, "run", return_value=fake), contextlib.redirect_stdout(strict):
+            module.check_doctor(ROOT, smoke, offline=True)
+        strict.flush()
+        lines = raw.getvalue().decode("utf-8").splitlines()
+        self.assertEqual(2, len(lines))
+        self.assertTrue(lines[0].startswith("DOCTOR fail bad "))
+        self.assertTrue(lines[0].endswith(" name"))
+        self.assertEqual(1, len(smoke.failures))
+
+    def test_decision_uses_exit_status_and_ok_flag_together(self) -> None:
+        cases = (
+            ("exit 0 with ok false lists failing row", 0, {"ok": False, "checks": [{"ok": False, "message": "bad check"}]}),
+            ("exit 1 with ok true lists failing row", 1, {"ok": True, "checks": [{"ok": False, "message": "bad check"}]}),
+        )
+        for label, returncode, payload in cases:
+            with self.subTest(label):
+                smoke, lines = self.run_doctor(returncode=returncode, stdout=json.dumps(payload))
+                self.assertEqual(["DOCTOR fail bad check", "FAIL doctor security audit clean: 1 failing: bad check"], lines)
+                self.assertEqual(["doctor security audit clean: 1 failing: bad check"], smoke.failures)
+        smoke, lines = self.run_doctor(
+            returncode=0, stdout=json.dumps({"ok": True, "checks": [{"ok": False, "message": "bad check"}]})
+        )
+        self.assertEqual(["PASS doctor security audit clean"], lines)
+        self.assertEqual([], smoke.failures)
+
+
 if __name__ == "__main__":
     unittest.main()
