@@ -116,17 +116,17 @@
     ]
   },
   "security": {
-    "publicAllowed": false,
+    "publicAllowed": true,
     "trackedByArgusGit": true,
     "classification": "unclassified",
-    "publicExposureAllowed": false,
+    "publicExposureAllowed": true,
     "forbiddenTargets": [
       "legacy-rootful"
     ],
     "notes": [
       "Public exposure and runtime mutation are denied by default.",
       "Only source/compose.yml is tracked: it pins domain-local image IDs and declares no published ports.",
-      "D027: the only Cloudflare route is nodens.dev and www.nodens.dev, protected stage first; publicAllowed stays false until the protected stage is verified."
+      "D027: the only Cloudflare route is nodens.dev and www.nodens.dev, protected stage verified 2026-11-15; public stage approved by the operator 2026-12-02."
     ]
   }
 }

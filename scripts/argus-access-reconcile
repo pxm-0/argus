@@ -77,8 +77,13 @@ def reconcile(*, offline: bool = False) -> dict[str, Any]:
             for blocker in effective_blockers(exposure, workload_id, hostname, effective, evidence):
                 add(findings, "fail", workload_id, f"effective {effective}: {blocker}")
 
-        # D027 step 1: an allowlisted route is staged protected before activation makes it effective.
-        staged = desired == "cloudflare-protected" and cloudflare.get("mode") == "protected" and is_allowlisted(exposure, workload_id, hostname)
+        # D027: an allowlisted route is staged at its desired mode before activation makes it effective.
+        # Public is staged only on the never-activated baseline: rollback lowers to tailnet/local, which stays drift.
+        staged = (
+            cloudflare.get("mode") == ROUTE_MODES.get(desired)
+            and (desired == "cloudflare-protected" or effective == "none")
+            and is_allowlisted(exposure, workload_id, hostname)
+        )
         if effective in {"local", "tailnet", "none"} and bool(cloudflare.get("enabled")) and cloudflare.get("mode") in set(ROUTE_MODES.values()) and not staged:
             add(findings, "fail", workload_id, "Cloudflare route enabled while effective access is not Cloudflare")
 
