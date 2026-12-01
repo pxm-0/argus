@@ -411,6 +411,16 @@ class DoctorAndReconcileTests(unittest.TestCase):
         not_desired = config_files(exposure(), desired="tailnet", effective="tailnet", mode="protected", requires_auth=True)
         self.assertIn("Cloudflare route enabled while effective access is not Cloudflare", self.reconcile(not_desired, []))
 
+    def test_reconcile_accepts_a_public_route_staged_only_on_the_never_activated_baseline(self) -> None:
+        staged = config_files(exposure(), desired="cloudflare-public", effective="none", mode="public")
+        self.assertEqual([], self.reconcile(staged, []))
+        rolled_back = config_files(exposure(), desired="cloudflare-public", effective="local", mode="public")
+        self.assertIn("Cloudflare route enabled while effective access is not Cloudflare", self.reconcile(rolled_back, []))
+        unlisted = config_files(exposure(allowlist=[]), desired="cloudflare-public", effective="none", mode="public")
+        self.assertIn("cloudflare-public is allowed only for allowlisted routes", self.reconcile(unlisted, []))
+        mismatched = config_files(exposure(), desired="cloudflare-protected", effective="none", mode="public")
+        self.assertIn("Cloudflare route enabled while effective access is not Cloudflare", self.reconcile(mismatched, []))
+
     def test_apply_prints_the_rollback_command_exits_2_and_writes_nothing(self) -> None:
         module = load_script("argus-access-reconcile")
         files = config_files(exposure(enabled=False), desired="cloudflare-public", effective="cloudflare-public")

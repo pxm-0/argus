@@ -68,8 +68,8 @@
       "cloudflare": {
         "enabled": true,
         "hostname": "nodens.dev",
-        "mode": "protected",
-        "requiresAuth": true
+        "mode": "public",
+        "requiresAuth": false
       }
     },
     "kadath-staging": {
