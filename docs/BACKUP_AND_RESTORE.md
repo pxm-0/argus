@@ -200,6 +200,49 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now argus-hastur-backup.timer
 ```
 
+## Career-ops file backup
+
+`career-ops-production`'s only state is its data directory
+`/var/lib/argus/managed-data/career-ops-production` (CV, tracker, reports,
+contacts), bound at `/data` and shared with the career-ops CLI run as `oreo`.
+The hastur script backs it up too:
+
+```bash
+sudo ./scripts/argus-m5-hastur-backup --workload career-ops-production
+```
+
+It streams `/data` out of the one running `web` container with `tar`, as that
+container's unprivileged `node` user. Root never walks the directory on the
+host, so a symlink planted there by the container or the CLI cannot pull
+other host files into the archive. A file missing the directory's ACLs is
+unreadable to `node`, so tar fails and the run pages instead of skipping it;
+re-run the runbook's `setfacl -R` line. The copy is hot: a CLI write during the
+run may make tar exit non-zero, and the next night retries.
+
+Artifacts land in `/var/backups/argus-m5-workload-files/career-ops-production/`
+as `career-ops-production-data-<stamp>.tar.gz` (root `0700`, newest 14). One
+age-encrypted copy goes to the pull directory, and `argus-backup-pull` on the
+Mac keeps and verifies it like the hastur parts (36 h staleness limit).
+`argus-alert` pages `file-backup-stale:career-ops-production` after 26 h, and a
+failed run pages at once through `OnFailure=`.
+
+Install the schedule only after the first production deploy, because the run
+fails after 10 minutes when no `web` container is running:
+
+```bash
+sudo install -m 0644 /opt/argus/current/templates/systemd/argus-career-ops-backup.service \
+  /opt/argus/current/templates/systemd/argus-career-ops-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now argus-career-ops-backup.timer
+sudo systemctl start argus-career-ops-backup.service   # one run now, to prove it
+```
+
+Restore drill (required before the manifest status becomes `ok`): extract the
+newest archive into a root-only scratch directory under `/var/tmp`, compare
+file counts and the tracker file with the live directory, print counts only,
+never file names or contents, then delete the scratch copy. Never restore over
+the live directory while the workload runs.
+
 ## Nightly encrypted snapshots and the pull directory
 
 `argus-backup-snapshot.timer` runs `scripts/argus-backup-snapshot --reason nightly`

@@ -33,7 +33,7 @@ from argus_common import audit, root
 
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str] | None"]
 DB_BACKUP_UNIT = "argus-workload-db-backup@{name}.service"
-FILE_BACKUP_UNITS = {"hastur": "argus-hastur-backup.service"}
+FILE_BACKUP_UNITS = {"hastur": "argus-hastur-backup.service", "career-ops-production": "argus-career-ops-backup.service"}
 TYPED_DOMAINS = {"personal-managed", "personal-sandbox", "work-sandbox"}
 
 

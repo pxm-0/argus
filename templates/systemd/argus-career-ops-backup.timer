@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly Argus career-ops-production data backup
+
+[Timer]
+OnCalendar=*-*-* 02:50:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+Unit=argus-career-ops-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -254,23 +254,25 @@ class CollectorShapeTest(unittest.TestCase):
         self.assertEqual({"kadath": {"result": "success", "finishedAt": "@1794278248"}}, result)
         self.assertIsNone(alert_script.db_backups(lambda argv: Completed("", 1), ["kadath"]))
 
-    def test_file_backups_read_the_hastur_backup_unit(self) -> None:
+    def test_file_backups_read_each_file_backup_unit(self) -> None:
         calls = []
         shown = "Result=success\nInactiveEnterTimestamp=@1794278248\n"
         result = alert_script.file_backups(lambda argv: calls.append(argv) or Completed(shown))
-        self.assertEqual({"hastur": {"result": "success", "finishedAt": "@1794278248"}}, result)
-        self.assertEqual("argus-hastur-backup.service", calls[0][-1])
+        ran = {"result": "success", "finishedAt": "@1794278248"}
+        self.assertEqual({"hastur": ran, "career-ops-production": ran}, result)
+        self.assertEqual(["argus-hastur-backup.service", "argus-career-ops-backup.service"], [argv[-1] for argv in calls])
 
     def test_backup_unit_with_no_finish_since_boot_ages_from_its_timer(self) -> None:
         # A reboot clears InactiveEnterTimestamp; a timer that never fires again must still go stale.
+        units = {"hastur": "argus-hastur-backup.service"}
         answers = {"argus-hastur-backup.service": "Result=success\nInactiveEnterTimestamp=\n",
                    "argus-hastur-backup.timer": "LastTriggerUSec=@1794278248\n"}
-        result = alert_script.file_backups(lambda argv: Completed(answers[argv[-1]]))
+        result = alert_script.unit_runs(lambda argv: Completed(answers[argv[-1]]), units)
         self.assertEqual({"hastur": {"result": "success", "finishedAt": "@1794278248"}}, result)
         never = {"argus-hastur-backup.service": "Result=success\nInactiveEnterTimestamp=\n",
                  "argus-hastur-backup.timer": "LastTriggerUSec=\n"}
         self.assertEqual({"hastur": {"result": "success", "finishedAt": None}},
-                         alert_script.file_backups(lambda argv: Completed(never[argv[-1]])))
+                         alert_script.unit_runs(lambda argv: Completed(never[argv[-1]]), units))
 
     def test_deploy_behind_against_a_real_repository(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

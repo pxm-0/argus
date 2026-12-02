@@ -572,7 +572,7 @@ repo `pxm-0/career-ops`) and `argus-ingress` dialing `web:3000`. Staging
 | Where the career data lives | On the server, as its primary home. Production binds `/var/lib/argus/managed-data/career-ops-production` read-write at `/data` (`CAREER_OPS_ROOT`). |
 | How the CLI reaches the same data | The directory is owned by `oreo`; POSIX ACLs give the container's `node` user (the prod cell's subordinate UID + 999) `rwx`, and default ACLs keep every new file read-write for both. The operator runs the career-ops CLI over SSH as `oreo` with `CAREER_OPS_ROOT` pointing at that directory. |
 | Staging data | Synthetic only, in a cell-owned `/var/lib/argus/sandbox-data/career-ops-staging`. Real career data never enters `personal-sandbox`. |
-| Backup | Production is `sensitive`. A follow-up PR adds a nightly, age-encrypted file backup of the data directory (hastur pattern: keep 14, freshness alert, restore drill). Real data is not migrated to the server until that backup is live. |
+| Backup | Production is `sensitive`, with a nightly, age-encrypted file backup of the data directory (hastur pattern: keep 14, freshness alert, restore drill); see `docs/BACKUP_AND_RESTORE.md`. Real data is not migrated to the server until that backup has run and a restore drill passed. |
 | Ports | `:8453` staging, `:8454` production. |
 
 Rejected: running the CLI as a container in the prod cell (no egress there,
@@ -659,10 +659,9 @@ apply that cell's firewall the same way after the promotion PR is pulled.
 
 ### Production
 
-Only after the backup follow-up is live. Its manifest backup status is
-`planned`, and smoke refuses a typed-deploy workload unless the status is
-`configured`, `ok` or `stateless-by-design`, so allowing `deploy` fails CI until
-that follow-up lands.
+The manifest backup status is `configured` (smoke refuses a typed-deploy
+workload whose status is `planned`); it becomes `ok` after the restore drill
+in step 6.
 
 1. `argus promote career-ops-staging career-ops-production` imports the same
    digest into `personal-managed` and opens the promotion PR. In that PR also
@@ -674,10 +673,14 @@ that follow-up lands.
 3. Route, once: `sudo tailscale serve --bg --https=8454 unix:/var/lib/argus/managed-ingress/career-ops-production/upstream.sock`;
    `tailscale funnel status` stays empty.
 4. Verify: `curl -fsS https://oreochiserver.tail0a3a58.ts.net:8454/` returns 200.
-5. Move the data from the Mac into
+5. Install the nightly backup (it needs the running container, so not before
+   step 2), as in `docs/BACKUP_AND_RESTORE.md` "Career-ops file backup", and
+   start one run by hand to prove it.
+6. Move the data from the Mac into
    `/var/lib/argus/managed-data/career-ops-production` as `oreo` (a separate,
-   later step), then re-run the `setfacl` line with `-R` so copied files carry
-   the ACLs.
+   later step), re-run the `setfacl` line with `-R` so copied files carry the
+   ACLs, run the backup once more, and do the restore drill. Then a PR sets
+   the manifest backup status to `ok` with `restoreTested: true`.
 
 Rollback is the nodens one: revert the pin, pull, and deploy the previous ID,
 or run `workload.stop`. The data directory is never touched by a deploy.

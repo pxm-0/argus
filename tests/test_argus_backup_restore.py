@@ -131,6 +131,23 @@ class EncryptedDumpFlowTests(unittest.TestCase):
         self.assertEqual(self.pull.stat().st_mode & 0o777, 0o750)
         self.assertNotEqual(first["artifacts"][0]["artifactPath"], second["artifacts"][0]["artifactPath"])
 
+    def test_other_workloads_leave_hastur_legacy_pull_copies_alone(self) -> None:
+        module = load("argus-m5-hastur-backup")
+        data = self.base / "data"
+        data.mkdir()
+        (data / "applications.md").write_text("x")
+        self.pull.mkdir()
+        legacy = self.pull / "data-20261130T023905Z.tar.gz.age"
+        legacy.write_bytes(b"AGE:old")
+        with mock.patch.object(module, "PULL_DIR", self.pull), mock.patch.object(module, "BACKUP_ROOT", self.base / "b"), \
+                mock.patch.object(module, "SPECS", {"career-ops-production": {"data": data}}), \
+                mock.patch.object(module, "ensure_root_directory", lambda p: p.mkdir(parents=True, exist_ok=True)):
+            result = module.backup("career-ops-production", self.recipients)
+        self.assertTrue(legacy.exists())
+        self.assertEqual([], result["artifacts"][0]["encryptedCopy"]["pruned"])
+        names = sorted(p.name for p in self.pull.iterdir())
+        self.assertEqual(["career-ops-production-data"], [n.rsplit("-", 1)[0] for n in names if n.startswith("career-ops")])
+
     def test_hastur_without_recipient_file_publishes_nothing(self) -> None:
         module = load("argus-m5-hastur-backup")
         data = self.base / "data"
