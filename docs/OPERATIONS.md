@@ -207,8 +207,9 @@ then `sudo argus m1 sync --apply --confirm <plan-digest>`, then
 `argus m1 verify`. One confirmed apply also converges a plan that has rows
 both missing and drifted (for example a new workload plus a reviewed access
 change): it inserts the missing rows, then rewrites drifted rows to the reviewed
-config. The legacy `scripts/argus-m1-reconcile-*` scripts remain the fallback for
-recovery; the standalone onboarded-workload script still refuses drift.
+config. The legacy `scripts/argus-m1-reconcile-onboarded-workloads` and
+`scripts/argus-m1-reconcile-retired-workloads` remain the recovery fallback; the
+onboarded one still refuses drift when run on its own.
 
 ## Workload moves
 
