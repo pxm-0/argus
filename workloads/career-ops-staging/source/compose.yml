@@ -11,7 +11,7 @@ name: career-ops-staging
 
 services:
   web:
-    image: sha256:PENDING-career-ops-web-image-id-from-argus-image-import  # ghcr.io/pxm-0/career-ops-web@sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b
+    image: sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b  # ghcr.io/pxm-0/career-ops-web@sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b
     restart: unless-stopped
     environment:
       CAREER_OPS_ROOT: /data
