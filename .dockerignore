@@ -24,6 +24,8 @@ workloads/*/source
 !workloads/nodens-staging/source/compose.yml
 !workloads/nodens-production/source/compose.yml
 !workloads/kadath-staging/source/compose.yml
+!workloads/career-ops-staging/source/compose.yml
+!workloads/career-ops-production/source/compose.yml
 workloads/*/app
 workloads/*/repo
 workloads/*/data

@@ -322,6 +322,8 @@ project.
 | `nodens-staging` | `argus-ndns-stg` |
 | `nodens-production` | `argus-ndns-prd` (not yet deploy-enabled) |
 | `kadath-staging` | `argus-kdth-stg` |
+| `career-ops-staging` | `argus-crop-stg` |
+| `career-ops-production` | `argus-crop-prd` (not yet deploy-enabled) |
 
 After this lands, regenerate and apply the `personal-sandbox` policy once (the
 only change is the `argus-ndns-stg` rule); until then reconciles report
@@ -535,3 +537,147 @@ shell, then `--verify`. Until then reconciles report `egressPolicyDrift: true`.
 
 Later releases repeat steps 1 to 3 for the changed images. `workload.stop` takes
 staging down; the next start comes back with an empty, freshly migrated database.
+
+## Career-ops staging (sandbox) and production (managed)
+
+The career-ops web dashboard reads and edits the operator's job-search data
+(CV, tracker, reports, contacts). `career-ops-staging` runs in
+`personal-sandbox` on bridge `argus-crop-stg`, tailnet-only at `:8453`;
+`career-ops-production` runs in `personal-managed` on `argus-crop-prd`,
+tailnet-only at `:8454`. Each runs `web` (image
+`ghcr.io/pxm-0/career-ops-web`, built from `web/Dockerfile` in the private
+repo `pxm-0/career-ops`) and `argus-ingress` dialing `web:3000`. Staging
+`promotesTo` production, so releases use `argus release pin` and
+`argus promote` exactly as nodens does.
+
+- **No login.** The app has no accounts; the tailnet-only Serve route is the
+  whole access control. Never Funnel, Cloudflare, or a public listener.
+  `CAREER_OPS_WEB_ALLOWED_HOSTS=oreochiserver.tail0a3a58.ts.net` makes the
+  server bind `0.0.0.0:3000` and lets its Host guard admit the tailnet name;
+  the domain agent's `/healthz` probe sends `Host: localhost`, which the guard
+  always admits.
+- **View and track only.** Neither cell has egress, and the image has no
+  Playwright Chromium, so AI evaluation, portal scans and PDF export do not
+  work here. Those run from the career-ops CLI on the host (below).
+- **Images.** The package is private. `argus-image-import` pulls with the
+  existing classic `read:packages` token in `/etc/argus/registry`, which reads
+  every `pxm-0` package; if the pull is refused, rotate it per
+  `docs/RUNBOOKS/ghcr-token-rotation.md`. `argus-ingress` reuses the Caddy ID
+  already loaded in both cells.
+
+### Design decisions (operator, 2026-12-02)
+
+| Question | Decision |
+| --- | --- |
+| Where the career data lives | On the server, as its primary home. Production binds `/var/lib/argus/managed-data/career-ops-production` read-write at `/data` (`CAREER_OPS_ROOT`). |
+| How the CLI reaches the same data | The directory is owned by `oreo`; POSIX ACLs give the container's `node` user (the prod cell's subordinate UID + 999) `rwx`, and default ACLs keep every new file read-write for both. The operator runs the career-ops CLI over SSH as `oreo` with `CAREER_OPS_ROOT` pointing at that directory. |
+| Staging data | Synthetic only, in a cell-owned `/var/lib/argus/sandbox-data/career-ops-staging`. Real career data never enters `personal-sandbox`. |
+| Backup | Production is `sensitive`. A follow-up PR adds a nightly, age-encrypted file backup of the data directory (hastur pattern: keep 14, freshness alert, restore drill). Real data is not migrated to the server until that backup is live. |
+| Ports | `:8453` staging, `:8454` production. |
+
+Rejected: running the CLI as a container in the prod cell (no egress there,
+and starting it needs raw Docker on the cell socket); a typed "run CLI"
+operation (a large new feature that still has no egress); two copies with a
+sync (two writers, conflicts, and the server stops being the primary copy).
+
+**Threat-model cost of the shared directory** (recorded in
+[`TRUST_SPLITS.md`](TRUST_SPLITS.md#residual-risks)): the prod web container
+can write files that `oreo`'s CLI later reads. `oreo` has broad sudo and the
+CLI runs an AI agent with egress, so a compromised web container could plant
+content or symlinks aimed at that agent. Accepted because the route is
+tailnet-only with no egress from the cell, the image is the operator's own
+build pinned by digest, and job postings the CLI reads are untrusted input
+anyway. A file the app re-`chmod`s can drop out of the ACL mask; restore it
+with the `setfacl` line below.
+
+### One-time host setup (root shell, after the onboarding PR merges)
+
+```bash
+git -C /srv/argus pull --ff-only
+/opt/argus/current/scripts/argus-release-install --sha <merged-sha>
+# sudoers gains the :8453/:8454 serve lines and the career-ops-staging
+# promote-evidence line; install it as in docs/RUNBOOKS/sudo-narrowing.md
+/opt/argus/current/scripts/argus-sudoers-render > /root/argus-operator.new
+cmp /root/argus-operator.new /opt/argus/current/deploy/sudoers/argus-operator
+visudo -cf /root/argus-operator.new && install -m 0440 -o root -g root /root/argus-operator.new /etc/sudoers.d/argus-operator && visudo -c
+argus m1 sync                                   # preview
+argus m1 sync --apply --confirm sha256:<plan-digest>
+argus m1 verify
+
+# Ingress sockets
+install -d -m 0700 -o argus-personal-sandbox -g argus-personal-sandbox \
+  /var/lib/argus/sandbox-ingress/career-ops-staging
+install -d -m 0700 -o argus-personal-managed -g argus-personal-managed \
+  /var/lib/argus/managed-ingress/career-ops-production
+
+# Data directories. The image runs as node (1000:1000), which a rootless
+# cell maps to <its subordinate range start> + 999 on the host.
+node_id() { awk -F: -v u="$1" '$1 == u { print $2 + 999 }' "$2"; }
+s_uid=$(node_id argus-personal-sandbox /etc/subuid); s_gid=$(node_id argus-personal-sandbox /etc/subgid)
+m_uid=$(node_id argus-personal-managed /etc/subuid); m_gid=$(node_id argus-personal-managed /etc/subgid)
+echo "$s_uid $s_gid $m_uid $m_gid"   # four numbers, each above 100000; stop otherwise
+install -d -m 0711 -o root -g root /var/lib/argus/sandbox-data /var/lib/argus/managed-data
+install -d -m 0700 -o "$s_uid" -g "$s_gid" /var/lib/argus/sandbox-data/career-ops-staging
+install -d -m 0770 -o oreo -g oreo /var/lib/argus/managed-data/career-ops-production
+# setfacl is in the acl package
+setfacl -m "u:$m_uid:rwx,d:u:$m_uid:rwx,d:u:oreo:rwx,d:g::---,d:o::---,d:m::rwx" \
+  /var/lib/argus/managed-data/career-ops-production
+getfacl -p /var/lib/argus/managed-data/career-ops-production
+namei -l /var/lib/argus/managed-data/career-ops-production   # oreo can search every parent
+```
+
+Seed staging with synthetic data from a career-ops checkout on the server.
+As `oreo`: `node seed-fixture.mjs /tmp/career-ops-seed`. Then as root:
+
+```bash
+cp -a /tmp/career-ops-seed/. /var/lib/argus/sandbox-data/career-ops-staging/
+chown -R "$s_uid:$s_gid" /var/lib/argus/sandbox-data/career-ops-staging
+rm -rf /tmp/career-ops-seed
+```
+
+Apply the `personal-sandbox` firewall once so it renders the `argus-crop-stg`
+rule (see `docs/RUNBOOKS/sandbox-firewall-remediation.md`): `--plan`, check that
+the only change is that rule, then `--apply --plan-digest <exact>` from the root
+shell, then `--verify`. `personal-managed` is unchanged until the first
+promotion enables `deploy` there, which makes `argus-crop-prd` a typed project;
+apply that cell's firewall the same way after the promotion PR is pulled.
+
+### First release (staging)
+
+1. `argus release pin career-ops-staging --image ghcr.io/pxm-0/career-ops-web@sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b`
+   imports the image into `personal-sandbox` and opens the pin PR. Run the
+   container-create probe from the nodens release flow (step 1) on the printed
+   ID. Merge, then `git -C /srv/argus pull --ff-only`.
+2. Deploy with the nodens step 4 API sequence, `w = "career-ops-staging"` and
+   `targetRevision: "sha256:<web ID>"`.
+3. Route, once: `sudo tailscale serve --bg --https=8453 unix:/var/lib/argus/sandbox-ingress/career-ops-staging/upstream.sock`,
+   then `tailscale serve status` (8453 tailnet only) and `tailscale funnel status` (empty).
+4. Verify: `curl -fsS https://oreochiserver.tail0a3a58.ts.net:8453/` returns 200;
+   in a browser, change one tracker status and check it lands in
+   `/var/lib/argus/sandbox-data/career-ops-staging` (the Origin guard admits the
+   app's own same-origin writes).
+
+### Production
+
+Only after the backup follow-up is live. Its manifest backup status is
+`planned`, and smoke refuses a typed-deploy workload unless the status is
+`configured`, `ok` or `stateless-by-design`, so allowing `deploy` fails CI until
+that follow-up lands.
+
+1. `argus promote career-ops-staging career-ops-production` imports the same
+   digest into `personal-managed` and opens the promotion PR. In that PR also
+   allow `deploy`, `start`, `stop` and `health` in
+   `workloads/career-ops-production/manifest.json`. Merge, pull, and apply the
+   `personal-managed` firewall for `argus-crop-prd`.
+2. Deploy with the step 4 API sequence, `w = "career-ops-production"`; the
+   preview must show `trustDomain` `personal-managed` and `allowed` `true`.
+3. Route, once: `sudo tailscale serve --bg --https=8454 unix:/var/lib/argus/managed-ingress/career-ops-production/upstream.sock`;
+   `tailscale funnel status` stays empty.
+4. Verify: `curl -fsS https://oreochiserver.tail0a3a58.ts.net:8454/` returns 200.
+5. Move the data from the Mac into
+   `/var/lib/argus/managed-data/career-ops-production` as `oreo` (a separate,
+   later step), then re-run the `setfacl` line with `-R` so copied files carry
+   the ACLs.
+
+Rollback is the nodens one: revert the pin, pull, and deploy the previous ID,
+or run `workload.stop`. The data directory is never touched by a deploy.

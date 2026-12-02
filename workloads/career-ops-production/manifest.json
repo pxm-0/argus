@@ -1,0 +1,137 @@
+{
+  "id": "career-ops-production",
+  "name": "Career Ops Production",
+  "description": "Career-ops web dashboard, production: the operator's real career data, shared read-write with the career-ops CLI run as oreo.",
+  "schemaVersion": 1,
+  "canonicalRoot": "/srv/argus/workloads/career-ops-production",
+  "sourcePath": "/srv/argus/workloads/career-ops-production/source",
+  "privacyCompatibility": "sensitive",
+  "accessCompatibility": "tailnet",
+  "runtime": {
+    "type": "docker-compose",
+    "compose": {
+      "path": "/srv/argus/workloads/career-ops-production/source/compose.yml",
+      "project": "career-ops-production",
+      "service": "web",
+      "bridge": "argus-crop-prd",
+      "legacyPaths": []
+    },
+    "composePath": "/srv/argus/workloads/career-ops-production/source/compose.yml",
+    "composeProject": "career-ops-production",
+    "service": "web",
+    "legacyComposePaths": []
+  },
+  "migration": {
+    "status": "migrated",
+    "targetTrustDomain": "personal-managed",
+    "originalPath": "",
+    "compatibilitySymlink": false,
+    "rollback": "No runtime is adopted; remove only the reviewed candidate records before admission.",
+    "notes": [
+      "Onboarding does not start, stop, migrate, or adopt a discovered runtime."
+    ]
+  },
+  "health": {
+    "enabled": true,
+    "url": "https://oreochiserver.tail0a3a58.ts.net:8454/",
+    "expectedStatus": 200,
+    "timeoutSeconds": 3
+  },
+  "operations": {
+    "health": {
+      "allowed": false
+    },
+    "logs": {
+      "allowed": false
+    },
+    "restart": {
+      "allowed": false
+    },
+    "deploy": {
+      "allowed": false
+    },
+    "start": {
+      "allowed": false
+    },
+    "stop": {
+      "allowed": false
+    },
+    "backup": {
+      "allowed": false
+    },
+    "restore": {
+      "allowed": false
+    },
+    "access": {
+      "allowed": false
+    },
+    "migrationPreflight": {
+      "allowed": false
+    },
+    "migrationCutover": {
+      "allowed": false
+    },
+    "migrationRollback": {
+      "allowed": false
+    },
+    "productionPromote": {
+      "allowed": false
+    },
+    "productionRollback": {
+      "allowed": false
+    },
+    "cloudflareProtectedPlan": {
+      "allowed": false
+    },
+    "cloudflareProtectedApply": {
+      "allowed": false
+    },
+    "cloudflareProtectedRollback": {
+      "allowed": false
+    }
+  },
+  "backup": {
+    "backupAllowed": false,
+    "restoreAllowed": false,
+    "status": "planned",
+    "source": false,
+    "env": false,
+    "namedVolumes": [],
+    "bindMounts": [
+      "/var/lib/argus/managed-data/career-ops-production"
+    ],
+    "database": {
+      "type": "none",
+      "dumpCommand": "",
+      "restoreCommand": ""
+    },
+    "destination": "/srv/argus/runtime/backups/career-ops-production",
+    "retention": {
+      "keepLast": 14
+    },
+    "restoreTested": false,
+    "lastBackupAt": "",
+    "lastRestoreTestAt": "",
+    "recovery": [
+      "The only state is the data directory /var/lib/argus/managed-data/career-ops-production (CV, tracker, reports, contacts), bound read-write at /data and shared with the career-ops CLI run as oreo through POSIX ACLs.",
+      "No Argus backup exists yet: a follow-up PR adds a nightly, age-encrypted file backup (hastur pattern, keep 14, freshness alert, restore drill). Do not migrate real data here until it is live.",
+      "Runtime recovery: restore compose.yml from git, then run `argus op workload deploy` with the recorded image ID as targetRevision."
+    ]
+  },
+  "security": {
+    "publicAllowed": false,
+    "trackedByArgusGit": true,
+    "classification": "sensitive",
+    "publicExposureAllowed": false,
+    "forbiddenTargets": [
+      "legacy-rootful",
+      "public"
+    ],
+    "notes": [
+      "Public exposure and runtime mutation are denied by default.",
+      "Only source/compose.yml is tracked: it pins domain-local image IDs, declares no published ports, and binds the data directory from a server-local path outside git.",
+      "No login: the tailnet-only Serve route is the whole access control. Never Funnel, Cloudflare or a public listener.",
+      "Mutation capabilities stay denied until the first promotion PR (release flow step 7). Real PII lives only here, never in staging."
+    ]
+  }
+}

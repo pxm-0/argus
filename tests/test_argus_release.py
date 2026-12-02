@@ -116,13 +116,22 @@ class DriftTests(unittest.TestCase):
             with self.subTest(staging=staging_id):
                 texts = [(ROOT / "workloads" / i / "source" / "compose.yml").read_text() for i in (staging_id, production_id)]
                 domains = [str(registry[i].get("migration", {}).get("targetTrustDomain", "")) for i in (staging_id, production_id)]
+                service = item["runtime"]["service"]
                 self.assertEqual([], release.compose_drift(texts[0], texts[1], release.allowed_fields(ROOT, registry[staging_id], staging_id, domains[0]),
-                                                           release.allowed_fields(ROOT, registry[production_id], production_id, domains[1]), "nodens"))
+                                                           release.allowed_fields(ROOT, registry[production_id], production_id, domains[1]), service))
                 for text in texts:
-                    self.assertRegex(release.read_pin(text, "nodens")[0], r"^sha256:([0-9a-f]{64}|PENDING[A-Za-z0-9-]*)$")
+                    self.assertRegex(release.read_pin(text, service)[0], r"^sha256:([0-9a-f]{64}|PENDING[A-Za-z0-9-]*)$")
 
     def test_repo_registers_the_nodens_promotion(self) -> None:
         self.assertEqual("nodens-production", release.load_registry(ROOT)["nodens-staging"]["promotesTo"])
+        self.assertEqual("career-ops-production", release.load_registry(ROOT)["career-ops-staging"]["promotesTo"])
+
+    def test_data_dir_may_differ_by_trust_domain_but_no_other_host_path(self) -> None:
+        mount = "    volumes:\n      - type: bind\n        source: {}\n        target: /data\n"
+        staging = compose("nodens-staging", NEW_ID) + mount.format("/var/lib/argus/managed-data/nodens-staging")
+        production = compose("nodens-production", NEW_ID)
+        self.assertEqual([], drift(staging, production + mount.format("/var/lib/argus/managed-data/nodens-production")))
+        self.assertTrue(drift(staging, production + mount.format("/home/oreo/career-ops-data")))
 
 
 class RealPairDriftTests(unittest.TestCase):
@@ -146,7 +155,8 @@ class RealPairDriftTests(unittest.TestCase):
                                      self.fields["staging"], self.fields["production"], "nodens")
 
     def test_allowed_fields_come_from_manifest_and_trust_domain(self) -> None:
-        self.assertEqual({"PROJECT": "nodens-staging", "INGRESS": "/var/lib/argus/sandbox-ingress/nodens-staging", "BRIDGE": "argus-ndns-stg"},
+        self.assertEqual({"PROJECT": "nodens-staging", "INGRESS": "/var/lib/argus/sandbox-ingress/nodens-staging",
+                          "DATA": "/var/lib/argus/sandbox-data/nodens-staging", "BRIDGE": "argus-ndns-stg"},
                          self.fields["staging"])
         self.assertEqual("argus-ndns-prd", self.fields["production"]["BRIDGE"])
 

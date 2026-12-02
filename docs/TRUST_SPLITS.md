@@ -8,8 +8,8 @@ one describes controls and failure modes, not live weaknesses.
 | Cell | Before | After (role) |
 |---|---|---|
 | `legacy-rootful` | legacy kind; default label for anything unclassified; holds the quarantined rootful runtime (#345) | role `quarantine`, outside the three splits; unclassified stays admission-denied |
-| `personal-sandbox` | `nodens-staging`, `kadath-staging`, `kadath`, `hastur`, D029 dev runs | **staging**: `nodens-staging`, `kadath-staging` |
-| `personal-managed` | `nodens-production` | **prod**: `nodens-production`, `kadath`, `hastur` |
+| `personal-sandbox` | `nodens-staging`, `kadath-staging`, `kadath`, `hastur`, D029 dev runs | **staging**: `nodens-staging`, `kadath-staging`, `career-ops-staging` |
+| `personal-managed` | `nodens-production` | **prod**: `nodens-production`, `kadath`, `hastur`, `career-ops-production` |
 | `work-sandbox` | provisioned, empty (its only workload was retired) | **sandbox**: `argus-dev` runs only |
 | `work-managed` | schema only | removed |
 
@@ -53,6 +53,14 @@ the only list code may read.
 - **The prod host guard opens HTTPS egress for the whole cell user.** The host
   guard sees only RootlessKit's UID, so the bridge scoping lives in the inner
   firewall alone. This is the same arrangement the staging cell has today.
+- **`career-ops-production` shares its data directory with `oreo`.** The prod
+  web container writes files that the career-ops CLI, run as `oreo` (broad
+  sudo, an AI agent with egress), later reads, so a container compromise
+  could plant content or symlinks aimed at that agent. Accepted by the
+  operator (2026-12-02) so the server can be the one home of the data: the
+  route is tailnet-only, the cell has no egress, and the image is the
+  operator's own pinned build. See the career-ops section of
+  [`ARGUS_M5_WORKLOAD_CUTOVER.md`](ARGUS_M5_WORKLOAD_CUTOVER.md).
 - **Cell names no longer match roles.** Accepted to avoid re-provisioning live
   identities; mitigated by always printing role and cell together.
 - **Stateful moves need reconciliation on rollback.** Writes made in prod

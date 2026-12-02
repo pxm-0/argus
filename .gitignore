@@ -67,6 +67,12 @@ workloads/nodens-production/source/*
 !workloads/kadath-staging/source/
 workloads/kadath-staging/source/*
 !workloads/kadath-staging/source/compose.yml
+!workloads/career-ops-staging/source/
+workloads/career-ops-staging/source/*
+!workloads/career-ops-staging/source/compose.yml
+!workloads/career-ops-production/source/
+workloads/career-ops-production/source/*
+!workloads/career-ops-production/source/compose.yml
 
 # Secrets and env
 .env

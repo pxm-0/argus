@@ -40,6 +40,22 @@
       "trustDomain": "personal-sandbox",
       "status": "classified",
       "admission": "allowed"
+    },
+    "career-ops-staging": {
+      "realm": "personal",
+      "zone": "sandbox",
+      "stage": "staging",
+      "trustDomain": "personal-sandbox",
+      "status": "classified",
+      "admission": "allowed"
+    },
+    "career-ops-production": {
+      "realm": "personal",
+      "zone": "managed",
+      "stage": "production",
+      "trustDomain": "personal-managed",
+      "status": "classified",
+      "admission": "allowed"
     }
   }
 }

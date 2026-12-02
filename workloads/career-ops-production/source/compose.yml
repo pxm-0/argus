@@ -1,0 +1,82 @@
+# Reviewed runtime for the career-ops-production workload in personal-managed (stage production).
+# The web image is a domain-local ID printed by scripts/argus-image-import; a
+# workload.deploy targetRevision must equal one of these lines exactly. Until
+# the first import, the PENDING pin fails closed (no deploy can match it).
+#
+# State is the data directory bound at /data (CAREER_OPS_ROOT). It is a
+# server-local path outside git, root-created as in docs/ARGUS_M5_WORKLOAD_CUTOVER.md.
+# Production holds the real career data, shared read-write with the career-ops
+# CLI run as oreo through POSIX ACLs on the host directory.
+# The app has no login: the tailnet-only Serve route is the whole access control.
+name: career-ops-production
+
+services:
+  web:
+    image: sha256:PENDING-career-ops-web-image-id-from-argus-image-import  # ghcr.io/pxm-0/career-ops-web@sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b
+    restart: unless-stopped
+    environment:
+      CAREER_OPS_ROOT: /data
+      # Binds 0.0.0.0:3000 and lets the Host guard admit the tailnet name.
+      CAREER_OPS_WEB_ALLOWED_HOSTS: oreochiserver.tail0a3a58.ts.net
+      NEXT_TELEMETRY_DISABLED: "1"
+      NODE_ENV: production
+      PORT: "3000"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/node
+      - /app/web/.next/cache
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: /var/lib/argus/managed-data/career-ops-production
+        target: /data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  argus-ingress:
+    image: sha256:844f60b64e4724a5aa8245e019dace0d3f199f7433ce6c57676cb30a920dbad9  # caddy:2 (docker.io/library/caddy@sha256:844f60b64e4724a5aa8245e019dace0d3f199f7433ce6c57676cb30a920dbad9)
+    command: ["caddy", "run", "--config", "/etc/caddy/ingress.json"]
+    depends_on:
+      web:
+        condition: service_started
+    restart: unless-stopped
+    # Not read_only: Compose refuses inline config content on read-only services.
+    cap_drop:
+      - ALL
+    # the caddy binary carries the cap_net_bind_service file capability; exec fails (EPERM) unless it stays bounded
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    configs:
+      - source: ingress
+        target: /etc/caddy/ingress.json
+    volumes:
+      - type: bind
+        source: /var/lib/argus/managed-ingress/career-ops-production
+        target: /run/argus-ingress
+    networks:
+      - internal
+
+networks:
+  internal:
+    internal: true
+    driver_opts:
+      # Stable bridge name, equal to manifest runtime.compose.bridge, so the
+      # domain firewall renders one unchanging rule for it (#354).
+      com.docker.network.bridge.name: argus-crop-prd
+
+configs:
+  ingress:
+    content: |
+      {"apps":{"http":{"servers":{"ingress":{"listen":["unix//run/argus-ingress/upstream.sock|0666"],"routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"web:3000"}]}]}]}}}}}

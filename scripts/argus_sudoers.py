@@ -41,6 +41,8 @@ TAILSCALE_SERVE = (
     "serve --bg --https=8450 unix:/var/lib/argus/sandbox-ingress/nodens-staging/upstream.sock",
     "serve --bg --https=8451 unix:/var/lib/argus/managed-ingress/nodens-production/upstream.sock",
     "serve --bg --https=8452 unix:/var/lib/argus/sandbox-ingress/kadath-staging/upstream.sock",
+    "serve --bg --https=8453 unix:/var/lib/argus/sandbox-ingress/career-ops-staging/upstream.sock",
+    "serve --bg --https=8454 unix:/var/lib/argus/managed-ingress/career-ops-production/upstream.sock",
     "serve --bg --https=8460 unix:/var/lib/argus/sandbox-ingress/dev-1/upstream.sock",
     "serve --bg --https=8461 unix:/var/lib/argus/sandbox-ingress/dev-2/upstream.sock",
 )
