@@ -63,6 +63,28 @@
       },
       "lastAppliedAt": "",
       "lastError": ""
+    },
+    "career-ops-staging": {
+      "desired": "none",
+      "effective": "none",
+      "urls": {
+        "local": "",
+        "tailnet": "",
+        "cloudflare": ""
+      },
+      "lastAppliedAt": "",
+      "lastError": ""
+    },
+    "career-ops-production": {
+      "desired": "none",
+      "effective": "none",
+      "urls": {
+        "local": "",
+        "tailnet": "",
+        "cloudflare": ""
+      },
+      "lastAppliedAt": "",
+      "lastError": ""
     }
   }
 }

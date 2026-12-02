@@ -38,6 +38,18 @@
       "reason": "Reviewed onboarding candidate pending privacy review.",
       "updatedAt": "",
       "updatedBy": "argus-workload-onboard"
+    },
+    "career-ops-staging": {
+      "privacy": "unclassified",
+      "reason": "Reviewed onboarding candidate pending privacy review.",
+      "updatedAt": "",
+      "updatedBy": "argus-workload-onboard"
+    },
+    "career-ops-production": {
+      "privacy": "unclassified",
+      "reason": "Reviewed onboarding candidate pending privacy review.",
+      "updatedAt": "",
+      "updatedBy": "argus-workload-onboard"
     }
   }
 }
