@@ -118,17 +118,10 @@ def sync_command(repo: Path, apply: bool, confirm: str, *, error: Error, success
             exit_code=EXIT_REFUSAL,
             data={"command": "m1.sync", "plan": plan},
         )
-    if any(plan[store]["drift"] for store in STORES) and any(plan[store]["add"] for store in STORES):
-        return error(
-            "m1-plan-needs-legacy-path",
-            "Rows are both missing and drifted; the insert-only registration refuses drift.",
-            "Resolve drift with scripts/argus-m1-reconcile-retired-workloads first, then re-run argus m1 sync.",
-            exit_code=EXIT_REFUSAL,
-        )
     try:
-        # Acknowledgements are implied by the matching digest.
-        if not any(plan[store]["drift"] for store in STORES):
-            reconcile_onboarded_workloads(repo, apply=True)
+        # Acknowledgements, drift included, are implied by the matching digest: insert the
+        # missing rows first, then converge drift and retired rows.
+        reconcile_onboarded_workloads(repo, apply=True, accept_drift=True)
         reconcile_retired_workloads(repo, apply=True)
         final = build_plan(repo)
     except (RetirementReconcileError, OSError, sqlite3.Error) as exc:

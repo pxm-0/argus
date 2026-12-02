@@ -56,8 +56,10 @@ class RegistrationPlan:
         }
 
 
-def _insertions(actual: dict[str, Any], expected: dict[str, Any], retired_ids: set[str], store: str) -> tuple[str, ...]:
-    if any(actual[workload_id] != expected[workload_id] for workload_id in set(actual) & set(expected)):
+def _insertions(
+    actual: dict[str, Any], expected: dict[str, Any], retired_ids: set[str], store: str, accept_drift: bool,
+) -> tuple[str, ...]:
+    if not accept_drift and any(actual[workload_id] != expected[workload_id] for workload_id in set(actual) & set(expected)):
         raise OnboardedReconcileError(f"M1 {store} differs from the reviewed configuration for an active workload")
     if set(actual) - set(expected) - retired_ids:
         raise OnboardedReconcileError(f"M1 {store} contains an unapproved stale workload")
@@ -65,15 +67,15 @@ def _insertions(actual: dict[str, Any], expected: dict[str, Any], retired_ids: s
     return tuple(sorted(set(expected) - set(actual)))
 
 
-def _plan(root: Path) -> RegistrationPlan:
+def _plan(root: Path, accept_drift: bool = False) -> RegistrationPlan:
     entities, privacy, access, retired_ids, config_digest = _expected(root)
     runtime = root / "runtime" / "argus"
     state_path = runtime / "m1" / "state.sqlite3"
     return RegistrationPlan(
         config_digest=config_digest,
-        entities=_insertions(_read_entities(runtime / "entity-store.sqlite3"), entities, retired_ids, "entity store"),
-        privacy=_insertions(_read_projection(state_path, TABLES["privacy"][0]), privacy, retired_ids, "privacy projection"),
-        access=_insertions(_read_projection(state_path, TABLES["access"][0]), access, retired_ids, "access projection"),
+        entities=_insertions(_read_entities(runtime / "entity-store.sqlite3"), entities, retired_ids, "entity store", accept_drift),
+        privacy=_insertions(_read_projection(state_path, TABLES["privacy"][0]), privacy, retired_ids, "privacy projection", accept_drift),
+        access=_insertions(_read_projection(state_path, TABLES["access"][0]), access, retired_ids, "access projection", accept_drift),
     )
 
 
@@ -96,10 +98,14 @@ def _insert(path: Path, rows: dict[str, list[tuple[Any, ...]]]) -> None:
         raise OnboardedReconcileError("M1 onboarded workload registration failed") from exc
 
 
-def reconcile_onboarded_workloads(root: Path, *, apply: bool) -> dict[str, Any]:
-    """Insert reviewed active workloads missing from M1; never update or delete a row."""
+def reconcile_onboarded_workloads(root: Path, *, apply: bool, accept_drift: bool = False) -> dict[str, Any]:
+    """Insert reviewed active workloads missing from M1; never update or delete a row.
+
+    accept_drift leaves drifted rows untouched instead of refusing; only `argus m1 sync`
+    passes it, after the operator confirmed a plan digest that names the drift.
+    """
     root = root.resolve()
-    plan = _plan(root)
+    plan = _plan(root, accept_drift)
     result = {"schemaVersion": SCHEMA_VERSION, "ready": True, **plan.summary()}
     if not apply:
         return {**result, "registered": False, "alreadyApplied": not plan.has_changes}
@@ -151,7 +157,7 @@ def reconcile_onboarded_workloads(root: Path, *, apply: bool) -> dict[str, Any]:
         },
     )
 
-    final_plan = _plan(root)
+    final_plan = _plan(root, accept_drift)
     if final_plan.config_digest != plan.config_digest or final_plan.has_changes:
         raise OnboardedReconcileError("M1 onboarded workload registration did not reach parity")
     if not ledger.has_correlation_outcome(correlation_id):
