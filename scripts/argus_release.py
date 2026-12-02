@@ -83,21 +83,22 @@ def rewrite_image(text: str, service: str, image_id: str, comment: str) -> str:
 
 
 def allowed_fields(repo: Path, item: dict[str, Any], workload_id: str, domain: str) -> dict[str, str]:
-    """Per-workload values that may legitimately differ: project and bridge from the manifest, ingress dir from the trust domain."""
+    """Per-workload values that may legitimately differ: project and bridge from the manifest, ingress and data dirs from the trust domain."""
     try:
         manifest = json.loads((repo / "workloads" / workload_id / "manifest.json").read_text(encoding="utf-8"))
         compose = manifest["runtime"]["compose"]
     except (OSError, KeyError, TypeError, ValueError):
         compose = {}  # no manifest: only the registry project name is masked, so a bridge difference refuses
     fields = {"PROJECT": str(compose.get("project") or item.get("runtime", {}).get("composeProject") or workload_id),
-              "INGRESS": f"/var/lib/argus/{domain.split('-', 1)[-1]}-ingress/{workload_id}"}
+              "INGRESS": f"/var/lib/argus/{domain.split('-', 1)[-1]}-ingress/{workload_id}",
+              "DATA": f"/var/lib/argus/{domain.split('-', 1)[-1]}-data/{workload_id}"}
     if compose.get("bridge"):
         fields["BRIDGE"] = str(compose["bridge"])
     return fields
 
 
 def normalised(text: str, fields: dict[str, str], service: str) -> list[str]:
-    """Compose lines with the allowed per-workload fields masked: project name, ingress path, bridge name, secret refs, the pin."""
+    """Compose lines with the allowed per-workload fields masked: project name, ingress and data paths, bridge name, secret refs, the pin."""
     # shortcut: line-based, not a YAML parser; comments stripped at ' #'. Upgrade if compose files need anchors or flow style.
     pin = {i for i, _ in image_lines(text, service)}
     out: list[str] = []
@@ -351,7 +352,7 @@ def promote(repo: Path, runner: Runner, staging_id: str, production_id: str | No
                            "Run argus release pin for staging first.")
     drift = compose_drift(staging_text, production_text, staging["fields"], production["fields"], staging["service"])
     if drift:
-        raise ReleaseError("promote-compose-differs", "Staging and production compose differ beyond project name, ingress path, bridge name, secret refs and the image pin:\n"
+        raise ReleaseError("promote-compose-differs", "Staging and production compose differ beyond project name, ingress path, data path, bridge name, secret refs and the image pin:\n"
                            + "\n".join(drift[:12]), "Align the two compose files in a reviewed PR first.")
     if not skip_evidence and not deploy_evidence(repo, runner, staging_id, image_id):
         raise ReleaseError("promote-staging-not-deployed", "No succeeded staging deploy of this image ID was found.",
@@ -392,7 +393,7 @@ def register(commands: Any, leaf: Callable[..., Any], description: Callable[...,
             item.add_argument("--dry-run", action="store_true", help="preview only: print the diff; no import, branch or PR")
     item = leaf(commands, "promote", help_text="promote the staging pin to production through a PR", contract=description(
         "Promote the staging image pin to production.", "server mutation",
-        "promotesTo registered, staging deploy evidence, compose files differing only in name/ingress path/bridge name/secret refs",
+        "promotesTo registered, staging deploy evidence, compose files differing only in name/ingress path/data path/bridge name/secret refs",
         "image loaded in the production domain; branch and PR", "image ID and PR URL", "argus promote nodens-staging nodens-production",
         "fix the named refusal and retry. Never deploys", "reviewed configuration, staging deploy evidence, and the server image importer over SSH"))
     item.add_argument("staging_id")

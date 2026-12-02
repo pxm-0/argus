@@ -319,7 +319,7 @@
         "composePath": "/srv/argus/workloads/career-ops-staging/source/compose.yml",
         "legacyComposePaths": [],
         "composeProject": "career-ops-staging",
-        "service": ""
+        "service": "web"
       },
       "network": {
         "localUrl": "",
@@ -327,8 +327,8 @@
         "observedBindings": []
       },
       "health": {
-        "enabled": false,
-        "url": "",
+        "enabled": true,
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8453/",
         "expectedStatus": 200,
         "timeoutSeconds": 3
       },
@@ -343,7 +343,7 @@
         "privacyToggle": false
       },
       "migration": {
-        "status": "planned",
+        "status": "migrated",
         "targetTrustDomain": "personal-sandbox",
         "originalPath": "",
         "compatibilitySymlink": false,
@@ -352,7 +352,12 @@
         "notes": [
           "Admission and every mutation capability remain denied pending reviewed evidence."
         ]
-      }
+      },
+      "access": "tailnet",
+      "urls": {
+        "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8453"
+      },
+      "promotesTo": "career-ops-production"
     },
     {
       "id": "career-ops-production",
@@ -371,7 +376,7 @@
         "composePath": "/srv/argus/workloads/career-ops-production/source/compose.yml",
         "legacyComposePaths": [],
         "composeProject": "career-ops-production",
-        "service": ""
+        "service": "web"
       },
       "network": {
         "localUrl": "",
@@ -379,8 +384,8 @@
         "observedBindings": []
       },
       "health": {
-        "enabled": false,
-        "url": "",
+        "enabled": true,
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8454/",
         "expectedStatus": 200,
         "timeoutSeconds": 3
       },
@@ -395,7 +400,7 @@
         "privacyToggle": false
       },
       "migration": {
-        "status": "planned",
+        "status": "migrated",
         "targetTrustDomain": "personal-managed",
         "originalPath": "",
         "compatibilitySymlink": false,
@@ -404,6 +409,10 @@
         "notes": [
           "Admission and every mutation capability remain denied pending reviewed evidence."
         ]
+      },
+      "access": "tailnet",
+      "urls": {
+        "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8454"
       }
     }
   ]

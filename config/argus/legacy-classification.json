@@ -9,6 +9,22 @@
     "admission": "denied"
   },
   "workloads": {
+    "career-ops-production": {
+      "realm": "unclassified",
+      "zone": "legacy",
+      "stage": "none",
+      "trustDomain": "legacy-rootful",
+      "status": "legacy-unclassified",
+      "admission": "denied"
+    },
+    "career-ops-staging": {
+      "realm": "unclassified",
+      "zone": "legacy",
+      "stage": "none",
+      "trustDomain": "legacy-rootful",
+      "status": "legacy-unclassified",
+      "admission": "denied"
+    },
     "hastur": {
       "realm": "unclassified",
       "zone": "legacy",

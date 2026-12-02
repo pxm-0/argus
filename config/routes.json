@@ -87,9 +87,9 @@
     },
     "career-ops-staging": {
       "tailnet": {
-        "enabled": false,
-        "mode": "blocked",
-        "url": ""
+        "enabled": true,
+        "mode": "tailscale-serve",
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8453"
       },
       "cloudflare": {
         "enabled": false,
@@ -100,9 +100,9 @@
     },
     "career-ops-production": {
       "tailnet": {
-        "enabled": false,
-        "mode": "blocked",
-        "url": ""
+        "enabled": true,
+        "mode": "tailscale-serve",
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8454"
       },
       "cloudflare": {
         "enabled": false,

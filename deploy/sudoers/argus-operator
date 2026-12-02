@@ -28,6 +28,7 @@ Cmnd_Alias ARGUS_SCRIPTS = \
     /opt/argus/current/scripts/argus m1 sync --apply --confirm *, \
     /opt/argus/current/scripts/argus m1 verify, \
     /opt/argus/current/scripts/argus m1 verify --json, \
+    /opt/argus/current/scripts/argus-promote-evidence --workload career-ops-staging --image *, \
     /opt/argus/current/scripts/argus-promote-evidence --workload nodens-staging --image *, \
     /opt/argus/current/scripts/argus-dev-sandbox load, \
     /opt/argus/current/scripts/argus-dev-sandbox test, \
@@ -88,6 +89,8 @@ Cmnd_Alias ARGUS_NET = \
     /usr/bin/tailscale serve --bg --https\=8450 unix\:/var/lib/argus/sandbox-ingress/nodens-staging/upstream.sock, \
     /usr/bin/tailscale serve --bg --https\=8451 unix\:/var/lib/argus/managed-ingress/nodens-production/upstream.sock, \
     /usr/bin/tailscale serve --bg --https\=8452 unix\:/var/lib/argus/sandbox-ingress/kadath-staging/upstream.sock, \
+    /usr/bin/tailscale serve --bg --https\=8453 unix\:/var/lib/argus/sandbox-ingress/career-ops-staging/upstream.sock, \
+    /usr/bin/tailscale serve --bg --https\=8454 unix\:/var/lib/argus/managed-ingress/career-ops-production/upstream.sock, \
     /usr/bin/tailscale serve --bg --https\=8460 unix\:/var/lib/argus/sandbox-ingress/dev-1/upstream.sock, \
     /usr/bin/tailscale serve --bg --https\=8461 unix\:/var/lib/argus/sandbox-ingress/dev-2/upstream.sock
 
