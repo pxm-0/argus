@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Back up hastur's data and credentials.
+"""Back up prod-cell workload files: hastur's data and credentials, career-ops' data.
 
 Hastur runs in the prod cell (D030 phase 5). Its data lives in a named volume
 behind that cell's rootless daemon, so the data archive is streamed out of the
 running container with `tar`; its credentials are the sealed host directory the
 container binds read-only. The archive is a hot copy, as before the move.
+
+career-ops-production's data is a host directory shared with oreo's CLI, so it
+is streamed out of the running `web` container too: tar runs as the container's
+unprivileged user, so a symlink planted in that directory cannot make root read
+anything outside it.
 """
 from __future__ import annotations
 
@@ -28,6 +33,9 @@ SPECS = {
     "hastur": {
         "data": {"domain": "personal-managed", "project": "hastur", "service": "hastur", "path": "/app/data"},
         "auth": Path("/etc/argus/workload-credentials/hastur"),
+    },
+    "career-ops-production": {
+        "data": {"domain": "personal-managed", "project": "career-ops-production", "service": "web", "path": "/data"},
     },
 }
 CONTAINER_ID_RE = re.compile(r"^[0-9a-f]{12,64}$")
@@ -210,7 +218,7 @@ def backup(workload: str, recipient_file: Path | None = None) -> dict:
         for part, item in zip(spec, artifacts):
             copy = publish_encrypted(Path(item["artifactPath"]), recipient_file, PULL_DIR, item["name"], 1)
             # shortcut: drop the pre-#410 <part>-<stamp> copy once the renamed one is published; remove after 2026-12-31.
-            for legacy in PULL_DIR.glob(f"{part}-*.tar.gz.age"):
+            for legacy in (PULL_DIR.glob(f"{part}-*.tar.gz.age") if workload == "hastur" else ()):
                 legacy.unlink()
                 copy["pruned"].append(legacy.name)
             item["encryptedCopy"] = copy

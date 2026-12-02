@@ -53,6 +53,16 @@ class HasturBackupTest(unittest.TestCase):
             module.SPECS["hastur"],
         )
 
+    def test_career_ops_streams_its_shared_data_dir_from_the_web_container(self) -> None:
+        # The host dir is shared with oreo's CLI; tar runs in the container, never as root on the host.
+        self.assertEqual(
+            {"data": {"domain": "personal-managed", "project": "career-ops-production", "service": "web", "path": "/data"}},
+            module.SPECS["career-ops-production"],
+        )
+        unit = (ROOT / "templates" / "systemd" / "argus-career-ops-backup.service").read_text()
+        self.assertIn("argus-m5-hastur-backup --workload career-ops-production --age-recipient-file", unit)
+        self.assertIn("OnFailure=argus-alert-unit@%n.service", unit)
+
     def test_container_archive_streams_from_the_one_running_container(self) -> None:
         import io
         import tarfile as tarlib

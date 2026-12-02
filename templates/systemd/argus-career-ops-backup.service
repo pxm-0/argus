@@ -1,0 +1,14 @@
+[Unit]
+Description=Argus career-ops-production data backup
+Wants=network-online.target
+After=network-online.target
+OnFailure=argus-alert-unit@%n.service
+
+[Service]
+Type=oneshot
+# Root runs the root-owned release, never the operator-writable checkout.
+Environment=ARGUS_ROOT=/opt/argus/current
+WorkingDirectory=/opt/argus/current
+ExecStart=/opt/argus/current/scripts/argus-m5-hastur-backup --workload career-ops-production --age-recipient-file /etc/argus/snapshot-recipients.txt
+User=root
+Group=root
