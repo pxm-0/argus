@@ -89,12 +89,16 @@ class M1CliTests(OnboardedM1WorkloadRegistrationTests):
         _, lost = self.cli("m1", "sync")
         self.assertEqual(["project-a"], lost["data"]["plan"]["access"]["drift"])
 
-    def test_missing_and_drifted_together_is_refused(self) -> None:
+    def test_missing_and_drifted_together_converge_in_one_apply(self) -> None:
         with sqlite3.connect(self.runtime / "m1" / "state.sqlite3", factory=ClosingConnection) as connection:
             connection.execute("UPDATE access_projection SET entry_json = ? WHERE workload_id = 'project-a'", (canonical({**ACCESS, "lastError": "x"}),))
         _, preview = self.cli("m1", "sync")
-        code, result = self.cli("m1", "sync", "--apply", "--confirm", preview["data"]["plan"]["planDigest"])
-        self.assertEqual((3, "m1-plan-needs-legacy-path"), (code, result["error"]["code"]))
+        plan = preview["data"]["plan"]
+        self.assertEqual((["new-b"], ["project-a"]), (plan["access"]["add"], plan["access"]["drift"]))
+        code, result = self.cli("m1", "sync", "--apply", "--confirm", plan["planDigest"])
+        self.assertEqual((0, False), (code, result["data"]["changes"]))
+        self.assertEqual("clean", argus_cli_m1.drift_status(self.root)["state"])
+        self.assertEqual((0, True), (self.cli("m1", "verify")[0], self.cli("m1", "verify")[1]["data"]["verified"]))
 
     def test_off_server_prints_ssh_command(self) -> None:
         with tempfile.TemporaryDirectory() as empty:

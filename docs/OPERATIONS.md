@@ -204,9 +204,11 @@ under `config/` and `workloads/<id>/`, records the ID in
 server teardown runbook as a comment. Remaining text references (docs, tests,
 scripts) are listed for manual review. After merge and teardown, on the server run `sudo argus m1 sync` (preview),
 then `sudo argus m1 sync --apply --confirm <plan-digest>`, then
-`argus m1 verify`. The legacy `scripts/argus-m1-reconcile-retired-workloads`
-remains the fallback when `m1 sync` refuses with `m1-plan-needs-legacy-path`
-(rows both missing and drifted).
+`argus m1 verify`. One confirmed apply also converges a plan that has rows
+both missing and drifted (for example a new workload plus a reviewed access
+change): it inserts the missing rows, then rewrites drifted rows to the reviewed
+config. The legacy `scripts/argus-m1-reconcile-*` scripts remain the fallback for
+recovery; the standalone onboarded-workload script still refuses drift.
 
 ## Workload moves
 

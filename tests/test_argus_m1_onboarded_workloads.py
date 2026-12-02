@@ -125,6 +125,16 @@ class OnboardedM1WorkloadRegistrationTests(unittest.TestCase):
         self.assertEqual([], self.rows("entity-store.sqlite3", "SELECT 1 FROM entities WHERE entity_id = 'new-b'"))
         self.assertFalse((self.runtime / "m1" / "onboarding-backups").exists())
 
+    def test_accept_drift_inserts_missing_rows_and_leaves_drift_untouched(self) -> None:
+        drifted = canonical({**ACCESS, "lastError": "drift"})
+        with sqlite3.connect(self.runtime / "m1" / "state.sqlite3", factory=ClosingConnection) as connection:
+            connection.execute("UPDATE access_projection SET entry_json = ? WHERE workload_id = 'project-a'", (drifted,))
+        result = reconcile_onboarded_workloads(self.root, apply=True, accept_drift=True)
+        self.assertEqual((True, 1), (result["registered"], result["accessProjectionInsertions"]))
+        self.assertEqual([(drifted,)], self.rows("m1/state.sqlite3", "SELECT entry_json FROM access_projection WHERE workload_id = 'project-a'"))
+        reconcile_retired_workloads(self.root, apply=True)
+        self.assertTrue(verify_m1_state(self.root)["verified"])
+
     def test_unapproved_stale_row_is_refused_and_nothing_is_deleted(self) -> None:
         with sqlite3.connect(self.runtime / "entity-store.sqlite3", factory=ClosingConnection) as connection:
             connection.execute("INSERT INTO entities VALUES ('unknown', 'project', 3, '{}')")
