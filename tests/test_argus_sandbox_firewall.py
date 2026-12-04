@@ -121,7 +121,17 @@ STAGING_RULE = '    iifname "argus-ndns-stg" oifname "argus-ndns-stg" accept;\n'
 KADATH_STAGING_RULE = '    iifname "argus-kdth-stg" oifname "argus-kdth-stg" accept;\n'
 # Every checked-in typed project's own-traffic rule, rendered whether or not it runs.
 TYPED_RULES = KADATH_STAGING_RULE + STAGING_RULE
-PROD_RULE = '    iifname "argus-ndns-prd" oifname "argus-ndns-prd" accept;\n'
+# Every deploy-enabled project in personal-managed gets its bridge rule.
+CROP_PROD_RULE = '    iifname "argus-crop-prd" oifname "argus-crop-prd" accept;\n'
+NDNS_PROD_RULE = '    iifname "argus-ndns-prd" oifname "argus-ndns-prd" accept;\n'
+PROD_RULE = CROP_PROD_RULE + NDNS_PROD_RULE
+HASTUR_RULE = '    iifname "argus-hastur" oifname "argus-hastur" accept;\n'
+
+
+def with_prod_rules(policy: str) -> str:
+    # Forward rules render sorted by bridge name.
+    policy = policy.replace(HASTUR_RULE, CROP_PROD_RULE + HASTUR_RULE, 1)
+    return policy.replace('"argus-kadath" accept;\n', '"argus-kadath" accept;\n' + NDNS_PROD_RULE, 1)
 
 
 class RuntimeRunner(module.Runner):
@@ -224,9 +234,7 @@ class TypedDeployProjectTests(unittest.TestCase):
             self.assertEqual(INSTALLED_POLICY, self.plan(SANDBOX)["rendered"])
 
     def test_typed_project_adds_only_its_bridge_rule_running_or_not(self, _child: mock.Mock) -> None:
-        expected = INSTALLED_POLICY.replace(
-            '"argus-kadath" accept;\n', '"argus-kadath" accept;\n' + PROD_RULE
-        )
+        expected = with_prod_rules(INSTALLED_POLICY)
         absent = self.plan(SANDBOX)
         running = self.plan([*SANDBOX, PRODUCTION])
         self.assertEqual(expected, absent["rendered"])
@@ -235,7 +243,7 @@ class TypedDeployProjectTests(unittest.TestCase):
         self.assertEqual(absent["planDigest"], running["planDigest"])
         self.assertNotIn("nodens-production", {item["project"] for item in running["containers"]})
         self.assertNotIn('"argus-ndns-prd" oifname "tap0"', running["rendered"])
-        self.assertEqual({"nodens-production": "argus-ndns-prd"}, module.discover_runtime(
+        self.assertEqual({"career-ops-production": "argus-crop-prd", "nodens-production": "argus-ndns-prd"}, module.discover_runtime(
             ROOT, "personal-managed", RuntimeRunner([*SANDBOX, PRODUCTION])
         )["typedBridges"])
 
@@ -269,7 +277,7 @@ class TypedDeployProjectTests(unittest.TestCase):
         self.assertEqual(("pass", 0), (result["result"], result["totalChecks"]))
         # Real-server shape: hastur and kadath-live running alongside nodens-production.
         full = self.plan([*SANDBOX, PRODUCTION])
-        self.assertIn(PROD_RULE, full["rendered"])
+        self.assertEqual(with_prod_rules(INSTALLED_POLICY), full["rendered"])
         services = {str(spec["project"]): str(spec["endpoint_service"]) for spec in specs.values()}
         endpoints = [
             {"project": project, "network": network, "service": services[project], "addresses": [address]}
@@ -284,7 +292,7 @@ class TypedDeployProjectTests(unittest.TestCase):
             with self.subTest(running=bool(projects)):
                 plan = module.build_plan(ROOT, "personal-managed", RuntimeRunner(projects), now=self.NOW)
                 forward = [line.strip() for line in plan["rendered"].splitlines() if line.strip().startswith("iifname")]
-                self.assertEqual(['iifname "argus-ndns-prd" oifname "argus-ndns-prd" accept;'], forward)
+                self.assertEqual([line.strip() for line in PROD_RULE.splitlines()], forward)
                 self.assertIn("policy drop;", plan["rendered"])
         rogue = ("rogue", "default", "f", "argus-rogue", "web", "172.22.0.2", 106)
         with self.assertRaisesRegex(module.FirewallOperationError, "projects differ"):
@@ -340,9 +348,7 @@ class TypedDeployProjectTests(unittest.TestCase):
 
     def test_cutover_reports_no_drift_while_staging_runs(self, _child: mock.Mock) -> None:
         cutover = load_cutover()
-        expected = INSTALLED_POLICY.replace(
-            '"argus-kadath" accept;\n', '"argus-kadath" accept;\n' + PROD_RULE
-        )
+        expected = with_prod_rules(INSTALLED_POLICY)
         with (
             mock.patch.object(cutover, "ROOT", ROOT),
             mock.patch.object(cutover, "FirewallRunner", return_value=RuntimeRunner([*SANDBOX, PRODUCTION])),
