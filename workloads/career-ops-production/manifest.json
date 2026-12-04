@@ -93,7 +93,7 @@
   "backup": {
     "backupAllowed": false,
     "restoreAllowed": false,
-    "status": "configured",
+    "status": "ok",
     "source": false,
     "env": false,
     "namedVolumes": [],
@@ -110,14 +110,14 @@
     "retention": {
       "keepLast": 14
     },
-    "restoreTested": false,
-    "lastBackupAt": "",
-    "lastRestoreTestAt": "",
+    "restoreTested": true,
+    "lastBackupAt": "2026-12-04T20:18:57Z",
+    "lastRestoreTestAt": "2026-12-04T20:18:30Z",
     "requirements": [
       "argus-career-ops-backup.timer owns backup execution nightly; Argus records the contract but exposes no dashboard backup action.",
       "The archive is streamed out of the running web container with tar as its unprivileged user, never read by root on the host, because the directory is shared with oreo.",
       "Each archive is verified listable before it counts; one age-encrypted copy goes to the pull directory for the Mac.",
-      "Restore drill must use isolated paths and never overwrite the live data directory. Set status ok only after one passes."
+      "Restore drill must use isolated paths and never overwrite the live data directory. Passed 2026-12-04: 90/90 files, identical contents."
     ],
     "recovery": [
       "The only state is the data directory /var/lib/argus/managed-data/career-ops-production (CV, tracker, reports, contacts), bound read-write at /data and shared with the career-ops CLI run as oreo through POSIX ACLs.",
