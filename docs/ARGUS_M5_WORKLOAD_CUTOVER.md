@@ -323,7 +323,7 @@ project.
 | `nodens-production` | `argus-ndns-prd` (not yet deploy-enabled) |
 | `kadath-staging` | `argus-kdth-stg` |
 | `career-ops-staging` | `argus-crop-stg` |
-| `career-ops-production` | `argus-crop-prd` (not yet deploy-enabled) |
+| `career-ops-production` | `argus-crop-prd` |
 
 After this lands, regenerate and apply the `personal-sandbox` policy once (the
 only change is the `argus-ndns-stg` rule); until then reconciles report
