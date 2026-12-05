@@ -30,6 +30,10 @@ Severity `page` is red-and-act-now, `warn` is act-this-week. Limits are strict: 
 | `health:<workload>` | health URL fails twice in a row for an active typed workload | page for `personal-managed`, warn otherwise |
 | `container-exited:<name>` | a registered, not yet migrated workload's container exited more than 7 d ago | warn |
 | `disk-usage` | root filesystem at 80 % (warn) or 90 % (page) | warn / page |
+| `storage-mount:<mount>` | a mount listed in `config/argus/host-storage.json` is not active per `systemctl show` of its mount unit, or its superblock is read-only per `findmnt -o FS-OPTIONS` (ext4 `errors=remount-ro` flips only the superblock; the alert's own sandbox makes every mount look read-only) | page |
+| `storage-usage:<mount>` | that mount at 80 % (warn) or 90 % (page); not checked while unmounted | warn / page |
+| `smart:<mount>` | `runtime/storage/health.json` (root `argus-storage-health.timer`, every 6 h) shows SMART failed, smartctl exit bit 3 or 4 (failing, prefail attribute at threshold), pending or offline-uncorrectable sectors (page), or reallocated sectors or an unreadable disk (warn) | page / warn |
+| `smart-stale` | `runtime/storage/health.json` missing, unreadable or older than 26 h while a storage mount is configured; open `smart:` alerts stay open meanwhile | warn |
 | `deploy-behind` | `/srv/argus` is behind `origin/main` and the oldest missing commit is older than 24 h | warn |
 | `egress-drift:<workload>` | the workload's `argus-m5-workload-*` run reports `egressPolicyDrift` | warn |
 | `m1-drift` | `argus doctor`'s M1 drift check reports drift | warn |
