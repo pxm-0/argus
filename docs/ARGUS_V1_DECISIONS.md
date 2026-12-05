@@ -288,6 +288,26 @@ In detail:
 
 **Verification:** per phase, as listed in `docs/TRUST_SPLITS.md`, including the pairwise trust-domain matrix under "Required Adversarial Verification" after every phase that changes a cell.
 
+### D031: Keep cold data on an encrypted second disk at /srv/storage
+
+**Status:** Accepted 2026-12-05 by the operator. Tracking: [#483](https://github.com/pxm-0/argus/issues/483). The disk was prepared by hand before the issue existed; #483 records that deviation from the `server-required` rule above.
+
+**Decision:** A second internal disk, LUKS2 with ext4 inside, mounted at `/srv/storage`, holds large, rarely read data, first the nightly workload file backups. In detail:
+
+- Boot never depends on it: crypttab and fstab both use `nofail` with a 60 s device timeout, the filesystem remounts read-only on errors, and the bare mountpoint is immutable so nothing lands on the root disk while it is absent.
+- Anything moved there keeps its old path through a bind mount that is `WantedBy=local-fs.target` (never `RequiredBy`), rehearsed with the disk absent on `oreochiserver-sim` first.
+- Live cell storage (`/var/lib/argus`, rootless data roots, databases, container layers) stays on the root disk.
+- The disk unlocks from a root-only key file on the root disk. An operator passphrase in a second keyslot is the recovery path if the root disk dies; header backups are kept on and off the host.
+- `config/argus/host-storage.json` lists the mounts to guard. `argus-alert` pages when one is missing or read-only and warns and pages at 80 % and 90 % usage; a root timer (`argus-storage-health`) summarizes SMART for it.
+
+- Residual: `argus-storage-health` runs as root from the `/srv/argus` checkout, which `oreo` can write, like the other root units listed in `docs/RUNBOOKS/root-owned-release.md`. It joins that migration; it writes only into a root-owned `runtime/storage/` with an exclusive temp file.
+
+**Reason:** The root disk was at 73 % with backups, staging snapshots and caches. A failed mount must be loud because `nofail` makes it otherwise silent: a oneshot whose mount dependency fails ends inactive, not failed, so neither `unit-failed` nor backup staleness fires. Encryption is the only protection that still works for a disk that dies and cannot be wiped.
+
+**Runbook and rollback:** `docs/RUNBOOKS/host-storage-disk.md`.
+
+**Verification:** `tests/test_argus_alert.py` (`StorageTest`) and `tests/test_argus_storage_health.py`; on `oreochiserver`, the remount-read-only and stopped-mount checks in the runbook open and resolve `storage-mount:/srv/storage`.
+
 ## Viability Evidence
 
 Evidence was collected read-only from the primary host on 2026-07-14. Detailed output remains in the private task transcript and must be recollected under the server-required issue before it is used as acceptance evidence.
