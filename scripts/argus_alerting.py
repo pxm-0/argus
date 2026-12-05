@@ -26,6 +26,8 @@ CONTAINER_EXITED_MAX_AGE = 7 * DAY
 EXPIRY_WARNING_WINDOW = 14 * DAY
 DISK_WARN_PERCENT = 80
 DISK_PAGE_PERCENT = 90
+STORAGE_HEALTH_MAX_AGE = 26 * HOUR
+SMART_FAILING_BITS = 0x08 | 0x10  # smartctl: disk failing; prefail attribute at or below threshold
 HEALTH_FAILURES_TO_ALERT = 2
 DETAIL_LIMIT = 200
 
@@ -183,6 +185,50 @@ def check_disk(inputs: Inputs, now: float) -> list[Finding] | None:
     return []
 
 
+def check_storage(inputs: Inputs, now: float) -> list[Finding] | None:
+    """Configured storage mounts (D031): missing or read-only pages; usage as for the root disk."""
+    mounts = inputs.get("storage")
+    if mounts is None:
+        return None
+    findings = []
+    for mount, row in sorted(mounts.items()):
+        if not row.get("mounted"):
+            findings.append(finding(f"storage-mount:{mount}", PAGE, f"{mount} is not mounted; jobs that write there are not running"))
+            continue  # statvfs on the bare mountpoint reports the root filesystem
+        if row.get("readOnly"):
+            findings.append(finding(f"storage-mount:{mount}", PAGE, f"{mount} is mounted read-only (filesystem errors?)"))
+        percent = row.get("usedPercent")
+        if percent is not None and percent >= DISK_PAGE_PERCENT:
+            findings.append(finding(f"storage-usage:{mount}", PAGE, f"{mount} {percent:.0f}% full (page at 90%)"))
+        elif percent is not None and percent >= DISK_WARN_PERCENT:
+            findings.append(finding(f"storage-usage:{mount}", WARN, f"{mount} {percent:.0f}% full (warn at 80%)"))
+    return findings
+
+
+def check_storage_health(inputs: Inputs, now: float) -> list[Finding] | None:
+    """SMART summary written by the root argus-storage-health timer."""
+    document = inputs.get("storageHealth")
+    if not isinstance(document, dict):
+        return None
+    if document.get("configured") is False:
+        return []  # no storage mounts listed: nothing to watch, so leftover SMART alerts resolve
+    findings = []
+    checked = parse_timestamp(document.get("checkedAt"))
+    if checked is None or now - checked > STORAGE_HEALTH_MAX_AGE:
+        # Missing or old status still warns; the last known per-disk findings stay open below.
+        findings.append(finding("smart-stale", WARN, "storage SMART status missing or older than 26h; check argus-storage-health.timer"))
+    for mount, disk in sorted((document.get("disks") or {}).items()):
+        if not isinstance(disk, dict) or not disk.get("mounted"):
+            continue
+        if disk.get("error"):
+            findings.append(finding(f"smart:{mount}", WARN, f"SMART unreadable for {mount}: {disk['error']}"))
+        elif disk.get("passed") is False or disk.get("exitStatus", 0) & SMART_FAILING_BITS or disk.get("pending", 0) > 0 or disk.get("offlineUncorrectable", 0) > 0:
+            findings.append(finding(f"smart:{mount}", PAGE, f"disk under {mount} is failing: passed={disk.get('passed')} exit={disk.get('exitStatus')} pending={disk.get('pending')} uncorrectable={disk.get('offlineUncorrectable')}"))
+        elif disk.get("reallocated", 0) > 0:
+            findings.append(finding(f"smart:{mount}", WARN, f"disk under {mount} has {disk['reallocated']} reallocated sectors"))
+    return findings
+
+
 def check_deploy_behind(inputs: Inputs, now: float) -> list[Finding] | None:
     behind = inputs.get("deployBehind")
     if not isinstance(behind, dict):
@@ -245,6 +291,8 @@ CHECKS: tuple[tuple[Callable[[Inputs, float], list[Finding] | None], str], ...] 
     (check_health, "health:"),
     (check_stale_containers, "container-exited:"),
     (check_disk, "disk-"),
+    (check_storage, "storage-"),
+    (check_storage_health, "smart"),
     (check_deploy_behind, "deploy-behind"),
     (check_egress_drift, "egress-drift:"),
     (check_m1_drift, "m1-drift"),

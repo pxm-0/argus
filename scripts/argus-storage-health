@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Write a SMART summary for each D031 storage mount (root, stdlib only).
+
+argus-alert runs as oreo and cannot talk to the disk, so this root timer reads SMART and writes
+runtime/storage/health.json (0644). The summary holds counters only, never model or serial.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+Run = Callable[[list[str]], "subprocess.CompletedProcess[str] | None"]
+CONFIG = "config/argus/host-storage.json"
+ATTRIBUTES = {5: "reallocated", 193: "loadCycles", 197: "pending", 198: "offlineUncorrectable"}
+
+
+def run_command(argv: list[str]) -> "subprocess.CompletedProcess[str] | None":
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def backing_disk(lsblk: dict) -> str | None:
+    """First whole disk under a device, walking `lsblk -s` (inverse) children: crypt -> part -> disk."""
+    pending = list(lsblk.get("blockdevices") or [])
+    while pending:
+        node = pending.pop(0)
+        if node.get("type") == "disk":
+            return node.get("name")
+        pending.extend(node.get("children") or [])
+    return None
+
+
+def summarize(document: dict) -> dict:
+    status = document.get("smart_status")
+    if not isinstance(status, dict) or "passed" not in status:
+        return {"error": "no SMART status"}
+    raw = {row.get("id"): (row.get("raw") or {}).get("value") for row in (document.get("ata_smart_attributes") or {}).get("table", [])}
+    summary: dict = {"passed": bool(status["passed"]), "exitStatus": (document.get("smartctl") or {}).get("exit_status")}
+    for attribute, key in ATTRIBUTES.items():
+        if isinstance(raw.get(attribute), int):
+            summary[key] = raw[attribute]
+    summary["temperature"] = (document.get("temperature") or {}).get("current")
+    return summary
+
+
+def disk_health(mount: str, run: Run) -> dict:
+    source = run(["findmnt", "-n", "-o", "SOURCE", "--mountpoint", mount])
+    if source is None or source.returncode != 0 or not source.stdout.strip():
+        return {"mounted": False}
+    tree = run(["lsblk", "-s", "-J", "-o", "NAME,TYPE", source.stdout.strip()])
+    try:
+        disk = backing_disk(json.loads(tree.stdout)) if tree is not None and tree.returncode == 0 else None
+    except ValueError:
+        disk = None
+    if disk is None:
+        return {"mounted": True, "error": "backing disk not found"}
+    smart = run(["smartctl", "-j", "-H", "-A", f"/dev/{disk}"])
+    if smart is None:
+        return {"mounted": True, "error": "smartctl unavailable"}
+    try:
+        document = json.loads(smart.stdout)  # warning bits in the exit status still come with valid JSON
+    except ValueError:
+        return {"mounted": True, "error": f"smartctl exit {smart.returncode}"}
+    return {"mounted": True, **summarize(document), "exitStatus": smart.returncode}
+
+
+def main(repo: Path, run: Run = run_command, now: float | None = None) -> int:
+    try:
+        mounts = json.loads((repo / CONFIG).read_text(encoding="utf-8")).get("mounts") or []
+    except (OSError, ValueError, AttributeError) as exc:
+        print(f"argus-storage-health: cannot read {CONFIG}: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    stamp = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).replace(microsecond=0)
+    document = {
+        "checkedAt": stamp.isoformat().replace("+00:00", "Z"),
+        "disks": {mount: disk_health(mount, run) for mount in mounts if isinstance(mount, str) and mount.startswith("/")},
+    }
+    target = repo / "runtime" / "storage" / "health.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Root writing near user-owned paths: a fresh exclusive temp file and fd-based chmod, so a planted
+    # symlink can never redirect the write or the chmod. os.replace swaps names and never follows one.
+    descriptor, temporary = tempfile.mkstemp(prefix=".health.", dir=target.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(document, indent=2, sort_keys=True) + "\n")
+            os.fchmod(handle.fileno(), 0o644)
+        os.replace(temporary, target)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(Path(os.environ.get("ARGUS_ROOT", "/srv/argus"))))
