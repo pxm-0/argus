@@ -11,7 +11,7 @@ name: career-ops-staging
 
 services:
   web:
-    image: sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b  # ghcr.io/pxm-0/career-ops-web@sha256:c5691dc1fb490da25a657b92a92780070e400fb7d25bb07965d4d863d8323f7b
+    image: sha256:f6c7d93077e2911a516e3b41b9fd69e67bc83e912ef4d24a9d208cc3bb46d6a0  # ghcr.io/pxm-0/career-ops-web@sha256:f6c7d93077e2911a516e3b41b9fd69e67bc83e912ef4d24a9d208cc3bb46d6a0
     restart: unless-stopped
     environment:
       CAREER_OPS_ROOT: /data
