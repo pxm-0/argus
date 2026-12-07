@@ -414,6 +414,110 @@
       "urls": {
         "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8454"
       }
+    },
+    {
+      "id": "concordance-archive",
+      "name": "Concordance Archive",
+      "description": "Reviewed onboarding candidate; runtime discovery is not adopted or started.",
+      "lifecycle": "discovered",
+      "kind": "static-site",
+      "paths": {
+        "root": "/srv/argus/workloads/concordance-archive",
+        "source": "/srv/argus/workloads/concordance-archive/source",
+        "manifest": "/srv/argus/workloads/concordance-archive/manifest.json",
+        "legacy": ""
+      },
+      "runtime": {
+        "type": "docker-compose",
+        "composePath": "/srv/argus/workloads/concordance-archive/source/compose.yml",
+        "legacyComposePaths": [],
+        "composeProject": "concordance-archive",
+        "service": ""
+      },
+      "network": {
+        "localUrl": "",
+        "internalPort": 0,
+        "observedBindings": []
+      },
+      "health": {
+        "enabled": false,
+        "url": "",
+        "expectedStatus": 200,
+        "timeoutSeconds": 3
+      },
+      "actions": {
+        "open": false,
+        "health": false,
+        "logs": false,
+        "restart": false,
+        "deploy": false,
+        "accessToggle": false,
+        "sandboxReconcileOnly": false,
+        "privacyToggle": false
+      },
+      "migration": {
+        "status": "planned",
+        "targetTrustDomain": "personal-managed",
+        "originalPath": "",
+        "compatibilitySymlink": false,
+        "bindMountRisks": [],
+        "namedVolumeRisks": [],
+        "notes": [
+          "Admission and every mutation capability remain denied pending reviewed evidence."
+        ]
+      }
+    },
+    {
+      "id": "concordance-editor",
+      "name": "Concordance Editor",
+      "description": "Reviewed onboarding candidate; runtime discovery is not adopted or started.",
+      "lifecycle": "discovered",
+      "kind": "web-app",
+      "paths": {
+        "root": "/srv/argus/workloads/concordance-editor",
+        "source": "/srv/argus/workloads/concordance-editor/source",
+        "manifest": "/srv/argus/workloads/concordance-editor/manifest.json",
+        "legacy": ""
+      },
+      "runtime": {
+        "type": "docker-compose",
+        "composePath": "/srv/argus/workloads/concordance-editor/source/compose.yml",
+        "legacyComposePaths": [],
+        "composeProject": "concordance-editor",
+        "service": ""
+      },
+      "network": {
+        "localUrl": "",
+        "internalPort": 0,
+        "observedBindings": []
+      },
+      "health": {
+        "enabled": false,
+        "url": "",
+        "expectedStatus": 200,
+        "timeoutSeconds": 3
+      },
+      "actions": {
+        "open": false,
+        "health": false,
+        "logs": false,
+        "restart": false,
+        "deploy": false,
+        "accessToggle": false,
+        "sandboxReconcileOnly": false,
+        "privacyToggle": false
+      },
+      "migration": {
+        "status": "planned",
+        "targetTrustDomain": "personal-managed",
+        "originalPath": "",
+        "compatibilitySymlink": false,
+        "bindMountRisks": [],
+        "namedVolumeRisks": [],
+        "notes": [
+          "Admission and every mutation capability remain denied pending reviewed evidence."
+        ]
+      }
     }
   ]
 }

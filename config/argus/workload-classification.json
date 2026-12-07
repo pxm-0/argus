@@ -56,6 +56,22 @@
       "trustDomain": "personal-managed",
       "status": "classified",
       "admission": "allowed"
+    },
+    "concordance-archive": {
+      "realm": "personal",
+      "zone": "managed",
+      "stage": "production",
+      "trustDomain": "personal-managed",
+      "status": "classified",
+      "admission": "denied"
+    },
+    "concordance-editor": {
+      "realm": "personal",
+      "zone": "managed",
+      "stage": "production",
+      "trustDomain": "personal-managed",
+      "status": "classified",
+      "admission": "denied"
     }
   }
 }

@@ -110,6 +110,32 @@
         "mode": "disabled",
         "requiresAuth": true
       }
+    },
+    "concordance-archive": {
+      "tailnet": {
+        "enabled": false,
+        "mode": "blocked",
+        "url": ""
+      },
+      "cloudflare": {
+        "enabled": false,
+        "hostname": "",
+        "mode": "disabled",
+        "requiresAuth": true
+      }
+    },
+    "concordance-editor": {
+      "tailnet": {
+        "enabled": false,
+        "mode": "blocked",
+        "url": ""
+      },
+      "cloudflare": {
+        "enabled": false,
+        "hostname": "",
+        "mode": "disabled",
+        "requiresAuth": true
+      }
     }
   }
 }
