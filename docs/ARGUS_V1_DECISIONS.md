@@ -308,6 +308,30 @@ In detail:
 
 **Verification:** `tests/test_argus_alert.py` (`StorageTest`) and `tests/test_argus_storage_health.py`; on `oreochiserver`, the remount-read-only and stopped-mount checks in the runbook open and resolve `storage-mount:/srv/storage`.
 
+### D032: Allow a second public route, for the Concordance archive, through the D027 tunnel
+
+**Status:** Accepted 2026-12-07 by the operator. Tracking: [#489](https://github.com/pxm-0/argus/issues/489). Partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and widens D027, for this route only. Accepting it enables nothing: each rollout stage still lands through its own PR.
+
+**Decision:** `concordance-archive` (a read-only web server for published, prebuilt Concordance releases, with no accounts, forms or secrets) may be published at `concordance.nodens.dev` through the existing D027 named tunnel. Nothing else becomes public. In detail:
+
+- The D027 allowlist gains exactly one entry (workload `concordance-archive`, hostname `concordance.nodens.dev`). Any other workload or hostname still fails closed.
+- `concordance-editor` (control plane, publisher, render runner, database, object storage) stays tailnet-only and keeps `public` in its forbidden targets.
+- The archive has no network path to the editor; the only coupling is the read-only release tree the publisher writes and switches atomically.
+- It goes live in the D027 stages: `cloudflare-protected` first, then `cloudflare-public` after a reviewed PR raises desired access (D028).
+- Tailscale Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned; the tunnel stays outbound-only with its 404 catch-all.
+- Images, Compose templates, manifest operations, editor secrets and a tailnet deploy are prerequisites in their own PRs, not part of this decision.
+
+**Reason:** Concordance is a publication archive meant to be read publicly, and its production config already names `https://concordance.nodens.dev`. Its public half is static at request time, like `nodens-production`, so the D027 mechanism fits. The new risk is that a private workload produces the public content; the controls make that a one-way, reviewed release boundary.
+
+**Threat model and rollback:** `docs/CONCORDANCE_PUBLIC_ROUTE.md`.
+
+**Verification:**
+- `cloudflared tunnel ingress validate`, plus `ingress rule` checks showing only the allowlisted hostnames match and everything else hits the catch-all.
+- Allowed and denied branch tests for the new allowlist entry in policy, doctor, reconcile and smoke.
+- Public-hostname probes answer 404 for the editor route prefixes, and a release inventory check finds only expected public files.
+- Protected-stage probe 401/403 without Access and 200 with it; public-stage probe 200.
+- Rollback rehearsed by removing the ingress rule and confirming the hostname stops serving the archive while `nodens.dev` keeps serving.
+
 ## Viability Evidence
 
 Evidence was collected read-only from the primary host on 2026-07-14. Detailed output remains in the private task transcript and must be recollected under the server-required issue before it is used as acceptance evidence.
