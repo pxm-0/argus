@@ -332,6 +332,29 @@ In detail:
 - Protected-stage probe 401/403 without Access and 200 with it; public-stage probe 200.
 - Rollback rehearsed by removing the ingress rule and confirming the hostname stops serving the archive while `nodens.dev` keeps serving.
 
+### D033: Allow HTTPS egress for the Concordance editor's login client, on its own bridge
+
+**Status:** Accepted 2026-12-08 by the operator. Tracking: [#497](https://github.com/pxm-0/argus/issues/497). Amends D030's prod network line for this one bridge only. Accepting it enables nothing: the firewall change and the editor deploy each land in their own PR.
+
+**Decision:** In prod (`personal-managed`), the `concordance-editor` control plane may reach DNS and HTTPS on the internet, so it can sign users in through the Yog-Sothoth identity authority. Nothing else in the editor gets egress. In detail:
+
+- Egress is bound to a dedicated second bridge that only the control plane joins (Concordance's `identity-egress` network). The database, object storage, publisher, render runner and mail catcher stay on the editor's sealed bridge, which has no uplink.
+- The allowance is DNS to the cell's resolver plus TCP 443, the same shape as `hastur`'s. No other port or protocol.
+- Typed-deploy workloads gain an optional egress declaration in reviewed config (workload, bridge, allowance, reason). Rules are rendered only from that declaration, never by hand. The firewall refuses a declaration in a staging or sandbox cell, on a workload's main bridge, or for any workload this decision does not name.
+- Staging gets none: `concordance-editor-staging` runs standalone login (local accounts) with no egress, as D030 requires.
+- The rule lands ahead of its use. The authority is not live yet, so prod also starts in standalone login. Switching to federated login once the authority is deployed and its issuer verified is an editor configuration change, not a new decision. Egress for any other service, port or workload needs a new decision.
+- The render runner stays sealed: renders use the TeX package cache baked into the image, and a document that needs an uncached package fails instead of downloading.
+
+**Reason:** Federated login is the editor's only outbound need, and Concordance's production Compose file already isolates the identity client on its own network, so the hole can be as narrow as one container on one bridge. The operator chose to land the mechanism before the authority exists, so editor onboarding is not blocked on a firewall change later.
+
+**Threat model and rollback:** `docs/CONCORDANCE_EDITOR_EGRESS.md`.
+
+**Verification:**
+- Firewall render tests for the allowed branch (prod cell, dedicated bridge, declared workload) and each denied branch (staging or sandbox cell, main bridge, undeclared workload, extra port).
+- On `oreochiserver`, the `personal-managed` firewall plan differs from the installed policy only by the new bridge's own-traffic rule, its DNS and TCP 443 rules and its masquerade line.
+- Connectivity probes after the editor deploy: the control plane reaches an HTTPS host; the database, object storage, publisher and runner reach nothing outside their bridge; the control plane cannot reach a non-443 port.
+- Rollback rehearsed: removing the declaration and re-applying the plan drops the rules, and the editor keeps working in standalone login.
+
 ## Viability Evidence
 
 Evidence was collected read-only from the primary host on 2026-07-14. Detailed output remains in the private task transcript and must be recollected under the server-required issue before it is used as acceptance evidence.
