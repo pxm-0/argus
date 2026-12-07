@@ -93,7 +93,7 @@
   "backup": {
     "backupAllowed": false,
     "restoreAllowed": false,
-    "status": "planned",
+    "status": "configured",
     "source": false,
     "env": false,
     "namedVolumes": [],
