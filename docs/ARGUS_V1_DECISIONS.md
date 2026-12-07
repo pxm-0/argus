@@ -334,7 +334,7 @@ In detail:
 
 ### D033: Allow HTTPS egress for the Concordance editor's login client, on its own bridge
 
-**Status:** Proposed 2026-12-08. Tracking: [#497](https://github.com/pxm-0/argus/issues/497). Amends D030's prod network line for this one bridge only. Accepting it enables nothing: the firewall change and the editor deploy each land in their own PR.
+**Status:** Accepted 2026-12-08 by the operator. Tracking: [#497](https://github.com/pxm-0/argus/issues/497). Amends D030's prod network line for this one bridge only. Accepting it enables nothing: the firewall change and the editor deploy each land in their own PR.
 
 **Decision:** In prod (`personal-managed`), the `concordance-editor` control plane may reach DNS and HTTPS on the internet, so it can sign users in through the Yog-Sothoth identity authority. Nothing else in the editor gets egress. In detail:
 
