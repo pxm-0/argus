@@ -433,6 +433,7 @@ class SandboxFirewallTests(unittest.TestCase):
             "configuredProjects": {"alpha": "alpha"},
             "absentProjects": {},
             "typedBridges": {},
+            "typedEgress": {},
             "networks": [
                 {"project": "alpha", "network": "default", "networkId": "a" * 64, "interface": "br-aaaaaaaaaaaa"}
             ],

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import http.server
 import io
+import json
 import os
 import shutil
 import socketserver
@@ -440,6 +441,46 @@ class DomainAgentServiceTests(unittest.TestCase):
         self.assertEqual(image, result["imageId"])
         self.assertIn("inspect", run.call_args_list[-1].args[0])
         self.assertIn("completed", result["summary"])
+
+    def test_egress_gate_allows_only_the_declared_service_on_the_egress_bridge(self) -> None:
+        manifest = {"runtime": {"compose": {"egress": {"bridge": "argus-ccde-idp", "service": "control-plane"}}}}
+        networks = {
+            "private": {"driver_opts": {"com.docker.network.bridge.name": "argus-ccde-prd"}},
+            "identity-egress": {"driver_opts": {"com.docker.network.bridge.name": "argus-ccde-idp"}},
+        }
+        safe = {
+            "control-plane": {"networks": {"private": {}, "identity-egress": {}}},
+            "postgres": {"networks": {"private": {}}},
+        }
+        cases = {
+            "sibling joins": {**safe, "postgres": {"networks": {"private": {}, "identity-egress": {}}}},
+            "shared namespace": {**safe, "runner": {"network_mode": "service:control-plane"}},
+        }
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            service, _signer = self.service(Path(directory))
+            with patch("argus_domain_agent.load_manifest", return_value=manifest):
+                for label, services in {"safe": safe, **cases}.items():
+                    config = subprocess.CompletedProcess([], 0, stdout=json.dumps({"networks": networks, "services": services}))
+                    with self.subTest(label), patch.object(service, "run_compose", return_value=config):
+                        if label == "safe":
+                            service.require_egress_membership("concordance-editor")
+                        else:
+                            with self.assertRaises(PermissionError):
+                                service.require_egress_membership("concordance-editor")
+                failed = subprocess.CompletedProcess([], 1, stdout="")
+                with patch.object(service, "run_compose", return_value=failed):
+                    with self.assertRaises(PermissionError):
+                        service.require_egress_membership("concordance-editor")
+                # The gate runs before `up`: a refused config never starts anything.
+                bad = subprocess.CompletedProcess([], 0, stdout=json.dumps({"networks": networks, "services": cases["sibling joins"]}))
+                with patch.object(service, "run_compose", return_value=bad) as run:
+                    with self.assertRaises(PermissionError):
+                        service.execute_typed("workload.start", "concordance-editor", {})
+                    self.assertNotIn("up", [call.args[1] for call in run.call_args_list])
+            # Workloads without a declaration make no extra Compose call.
+            with patch.object(service, "run_compose") as run:
+                service.require_egress_membership("hastur")
+                run.assert_not_called()
 
     def test_typed_workloads_resolve_their_domain_ingress_socket(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp") as directory:

@@ -316,6 +316,11 @@ def render_firewall(
         interface = policy["interface"]
         if not isinstance(interface, str) or not INTERFACE.fullmatch(interface) or interface in known_interfaces | {uplink}:
             raise FirewallPolicyError("typed egress bridge is invalid or duplicated")
+        allow = policy["allow"]
+        if not isinstance(allow, (list, tuple)) or [
+            tuple(item) if isinstance(item, (list, tuple)) else item for item in allow
+        ] != [("tcp", 443)]:
+            raise FirewallPolicyError("typed egress allows only HTTPS (D033)")
         known_interfaces.add(interface)
         forward.append(f'    iifname "{interface}" oifname "{interface}" accept;\n')
         egress_interfaces.append((interface, policy))
