@@ -5,9 +5,10 @@
 Cloudflare is a per-workload access provider, never the default platform access
 method. Everything stays deny-by-default. The only routes that may become
 reachable through Cloudflare are the entries in `cloudflare.publicAllowlist` in
-`config/exposure.json`, as authorized by decision
-[D027](ARGUS_V1_DECISIONS.md). Its threat model and rollback are in
-[NODENS_PUBLIC_ROUTE.md](NODENS_PUBLIC_ROUTE.md).
+`config/exposure.json`, as authorized by decisions
+[D027 and D032](ARGUS_V1_DECISIONS.md). Their threat models and rollback are in
+[NODENS_PUBLIC_ROUTE.md](NODENS_PUBLIC_ROUTE.md) and
+[CONCORDANCE_PUBLIC_ROUTE.md](CONCORDANCE_PUBLIC_ROUTE.md).
 
 ## Standing Rules
 

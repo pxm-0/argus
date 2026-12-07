@@ -29,6 +29,12 @@
             "nodens.dev",
             "www.nodens.dev"
           ]
+        },
+        {
+          "workloadId": "concordance-archive",
+          "hostnames": [
+            "concordance.nodens.dev"
+          ]
         }
       ]
     }
