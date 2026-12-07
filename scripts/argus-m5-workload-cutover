@@ -637,6 +637,7 @@ def firewall_text(
     connectivity: list[dict] | None = None,
     endpoints: list[dict] | None = None,
     typed_bridges: dict[str, str] | None = None,
+    typed_egress: dict[str, dict] | None = None,
 ) -> str:
     """Compatibility adapter around the shared pure firewall renderer."""
     return render_firewall(
@@ -644,6 +645,7 @@ def firewall_text(
         networks or [],
         typed_bridges=typed_bridges or {},
         egress=renderer_egress(policies or {}),
+        typed_egress=typed_egress or {},
         connectivity=connectivity or [],
         endpoints=endpoints or [],
         uplink=UPLINK_INTERFACE,
@@ -662,6 +664,7 @@ def resolved_firewall_policy(domain: str) -> tuple[str, str, list[dict]]:
         connectivity,
         observed["endpoints"],
         observed["typedBridges"],
+        observed["typedEgress"],
     )
     return rendered, str(observed["childPid"]), observed["networks"]
 

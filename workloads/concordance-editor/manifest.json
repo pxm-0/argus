@@ -13,7 +13,19 @@
       "path": "/srv/argus/workloads/concordance-editor/source/compose.yml",
       "project": "concordance-editor",
       "service": "",
-      "legacyPaths": []
+      "legacyPaths": [],
+      "bridge": "argus-ccde-prd",
+      "egress": {
+        "bridge": "argus-ccde-idp",
+        "service": "control-plane",
+        "allow": [
+          [
+            "tcp",
+            443
+          ]
+        ],
+        "reason": "federated login against the Yog-Sothoth authority (D033)"
+      }
     },
     "composePath": "/srv/argus/workloads/concordance-editor/source/compose.yml",
     "composeProject": "concordance-editor",

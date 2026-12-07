@@ -67,6 +67,32 @@
               "type": "string",
               "pattern": "^argus-[a-zA-Z0-9_.-]{1,9}$"
             },
+            "egress": {
+              "description": "D033: a dedicated egress bridge for one service, HTTPS only, prod cell only, for workloads a decision names. The sandbox firewall enforces the rest.",
+              "type": "object",
+              "required": ["bridge", "service", "allow", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "bridge": {
+                  "type": "string",
+                  "pattern": "^argus-[a-zA-Z0-9_.-]{1,9}$"
+                },
+                "service": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "allow": {
+                  "type": "array",
+                  "items": {
+                    "type": "array"
+                  }
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
             "legacyPaths": {
               "type": "array",
               "items": {
