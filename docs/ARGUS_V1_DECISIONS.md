@@ -310,7 +310,7 @@ In detail:
 
 ### D032: Allow a second public route, for the Concordance archive, through the D027 tunnel
 
-**Status:** Proposed 2026-12-07. Not accepted; nothing in this entry is enabled until the operator accepts it in this PR. Would partly supersede the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and widen D027, for this route only.
+**Status:** Accepted 2026-12-07 by the operator. Tracking: [#489](https://github.com/pxm-0/argus/issues/489). Partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and widens D027, for this route only. Accepting it enables nothing: each rollout stage still lands through its own PR.
 
 **Decision:** `concordance-archive` (a read-only web server for published, prebuilt Concordance releases, with no accounts, forms or secrets) may be published at `concordance.nodens.dev` through the existing D027 named tunnel. Nothing else becomes public. In detail:
 

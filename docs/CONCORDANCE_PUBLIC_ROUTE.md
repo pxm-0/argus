@@ -1,6 +1,6 @@
 # Concordance public route: threat model and rollback
 
-Decision: [D032](ARGUS_V1_DECISIONS.md) (proposed). This document is public, so it
+Decision: [D032](ARGUS_V1_DECISIONS.md). This document is public, so it
 describes controls and failure modes in general terms only: no addresses, ports,
 paths, credentials or live weaknesses. It follows the shape of
 [`NODENS_PUBLIC_ROUTE.md`](NODENS_PUBLIC_ROUTE.md) and reuses the D027 mechanism.
