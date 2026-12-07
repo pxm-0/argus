@@ -13,7 +13,7 @@ name: concordance-archive-staging
 
 services:
   archive:
-    image: sha256:PENDING-concordance-archive-image-id-from-argus-image-import  # ghcr.io/pxm-0/concordance-archive
+    image: sha256:3f73fc50f9b4c92fbdbcf5311fc16f18068816e94adf971a9271595828dba15a  # ghcr.io/pxm-0/concordance-archive@sha256:3f73fc50f9b4c92fbdbcf5311fc16f18068816e94adf971a9271595828dba15a
     restart: unless-stopped
     init: true
     read_only: true
