@@ -432,7 +432,7 @@
         "composePath": "/srv/argus/workloads/concordance-archive/source/compose.yml",
         "legacyComposePaths": [],
         "composeProject": "concordance-archive",
-        "service": ""
+        "service": "archive"
       },
       "network": {
         "localUrl": "",
@@ -440,8 +440,8 @@
         "observedBindings": []
       },
       "health": {
-        "enabled": false,
-        "url": "",
+        "enabled": true,
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8456/healthz",
         "expectedStatus": 200,
         "timeoutSeconds": 3
       },
@@ -456,7 +456,7 @@
         "privacyToggle": false
       },
       "migration": {
-        "status": "planned",
+        "status": "migrated",
         "targetTrustDomain": "personal-managed",
         "originalPath": "",
         "compatibilitySymlink": false,
@@ -465,6 +465,10 @@
         "notes": [
           "Admission and every mutation capability remain denied pending reviewed evidence."
         ]
+      },
+      "access": "tailnet",
+      "urls": {
+        "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8456"
       }
     },
     {
@@ -518,6 +522,63 @@
           "Admission and every mutation capability remain denied pending reviewed evidence."
         ]
       }
+    },
+    {
+      "id": "concordance-archive-staging",
+      "name": "Concordance Archive Staging",
+      "description": "Reviewed onboarding candidate; runtime discovery is not adopted or started.",
+      "lifecycle": "discovered",
+      "kind": "static-site",
+      "paths": {
+        "root": "/srv/argus/workloads/concordance-archive-staging",
+        "source": "/srv/argus/workloads/concordance-archive-staging/source",
+        "manifest": "/srv/argus/workloads/concordance-archive-staging/manifest.json",
+        "legacy": ""
+      },
+      "runtime": {
+        "type": "docker-compose",
+        "composePath": "/srv/argus/workloads/concordance-archive-staging/source/compose.yml",
+        "legacyComposePaths": [],
+        "composeProject": "concordance-archive-staging",
+        "service": "archive"
+      },
+      "network": {
+        "localUrl": "",
+        "internalPort": 0,
+        "observedBindings": []
+      },
+      "health": {
+        "enabled": true,
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8455/healthz",
+        "expectedStatus": 200,
+        "timeoutSeconds": 3
+      },
+      "actions": {
+        "open": false,
+        "health": false,
+        "logs": false,
+        "restart": false,
+        "deploy": false,
+        "accessToggle": false,
+        "sandboxReconcileOnly": false,
+        "privacyToggle": false
+      },
+      "migration": {
+        "status": "migrated",
+        "targetTrustDomain": "personal-sandbox",
+        "originalPath": "",
+        "compatibilitySymlink": false,
+        "bindMountRisks": [],
+        "namedVolumeRisks": [],
+        "notes": [
+          "Admission and every mutation capability remain denied pending reviewed evidence."
+        ]
+      },
+      "access": "tailnet",
+      "urls": {
+        "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8455"
+      },
+      "promotesTo": "concordance-archive"
     }
   ]
 }

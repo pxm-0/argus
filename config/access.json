@@ -87,7 +87,7 @@
       "lastError": ""
     },
     "concordance-archive": {
-      "desired": "none",
+      "desired": "tailnet",
       "effective": "none",
       "urls": {
         "local": "",
@@ -99,6 +99,17 @@
     },
     "concordance-editor": {
       "desired": "none",
+      "effective": "none",
+      "urls": {
+        "local": "",
+        "tailnet": "",
+        "cloudflare": ""
+      },
+      "lastAppliedAt": "",
+      "lastError": ""
+    },
+    "concordance-archive-staging": {
+      "desired": "tailnet",
       "effective": "none",
       "urls": {
         "local": "",

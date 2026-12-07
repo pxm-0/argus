@@ -1,0 +1,78 @@
+# Reviewed runtime for the concordance-archive-staging workload in personal-sandbox (stage staging).
+# The archive image is a domain-local ID printed by scripts/argus-image-import; a
+# workload.deploy targetRevision must equal one of these lines exactly. Until
+# the first import, the PENDING pin fails closed (no deploy can match it).
+#
+# The image is nginx-unprivileged (listens on 8080, GET /healthz -> 200) and
+# serves only /srv/releases/current. State is the release tree bound read-only
+# at /srv/releases from a server-local path outside git. The Concordance
+# editor's publisher will later write that directory (D032 one-way release
+# boundary); until then it is empty and / answers 404 while /healthz stays 200.
+# Tailnet-only: the D032 public route is a later, separate PR.
+name: concordance-archive-staging
+
+services:
+  archive:
+    image: sha256:PENDING-concordance-archive-image-id-from-argus-image-import  # ghcr.io/pxm-0/concordance-archive
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      # nginx-unprivileged keeps its pid (/tmp/nginx.pid) and temp paths in /tmp.
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-data/concordance-archive-staging
+        target: /srv/releases
+        read_only: true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  argus-ingress:
+    image: sha256:844f60b64e4724a5aa8245e019dace0d3f199f7433ce6c57676cb30a920dbad9  # caddy:2 (docker.io/library/caddy@sha256:844f60b64e4724a5aa8245e019dace0d3f199f7433ce6c57676cb30a920dbad9)
+    command: ["caddy", "run", "--config", "/etc/caddy/ingress.json"]
+    depends_on:
+      archive:
+        condition: service_started
+    restart: unless-stopped
+    # Not read_only: Compose refuses inline config content on read-only services.
+    cap_drop:
+      - ALL
+    # the caddy binary carries the cap_net_bind_service file capability; exec fails (EPERM) unless it stays bounded
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    configs:
+      - source: ingress
+        target: /etc/caddy/ingress.json
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-ingress/concordance-archive-staging
+        target: /run/argus-ingress
+    networks:
+      - internal
+
+networks:
+  internal:
+    internal: true
+    driver_opts:
+      # Stable bridge name, equal to manifest runtime.compose.bridge, so the
+      # domain firewall renders one unchanging rule for it (#354).
+      com.docker.network.bridge.name: argus-ccda-stg
+
+configs:
+  ingress:
+    content: |
+      {"apps":{"http":{"servers":{"ingress":{"listen":["unix//run/argus-ingress/upstream.sock|0666"],"routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"archive:8080"}]}]}]}}}}}

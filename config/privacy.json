@@ -53,15 +53,21 @@
     },
     "concordance-archive": {
       "privacy": "unclassified",
-      "reason": "Reviewed onboarding candidate pending privacy review.",
-      "updatedAt": "",
-      "updatedBy": "argus-workload-onboard"
+      "reason": "D032: published Concordance releases only; no accounts, forms or secrets; tailnet-only until the D032 public stage.",
+      "updatedAt": "2026-12-07",
+      "updatedBy": "operator-review"
     },
     "concordance-editor": {
       "privacy": "unclassified",
       "reason": "Reviewed onboarding candidate pending privacy review.",
       "updatedAt": "",
       "updatedBy": "argus-workload-onboard"
+    },
+    "concordance-archive-staging": {
+      "privacy": "unclassified",
+      "reason": "D032: published Concordance releases only; no accounts, forms or secrets; tailnet-only until the D032 public stage.",
+      "updatedAt": "2026-12-07",
+      "updatedBy": "operator-review"
     }
   }
 }
