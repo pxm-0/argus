@@ -1,0 +1,22 @@
+[Unit]
+Description=Argus storage SMART summary (D031)
+Documentation=file:///srv/argus/docs/RUNBOOKS/host-storage-disk.md
+
+[Service]
+Type=oneshot
+Environment=ARGUS_ROOT=/srv/argus
+ExecStart=/usr/bin/python3 -I /srv/argus/scripts/argus-storage-health
+TimeoutStartSec=120
+# Root: smartctl needs raw device access. Everything else is read-only and offline.
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/srv/argus/runtime/storage
+UMask=0022

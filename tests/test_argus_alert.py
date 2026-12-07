@@ -693,6 +693,115 @@ class CliAlertsTest(unittest.TestCase):
         self.assertIn("Alert evaluator has not reported", status)
 
 
+class StorageTest(unittest.TestCase):
+    MOUNT = "/srv/storage"
+
+    def mounts(self, **row):
+        return {"storage": {self.MOUNT: {"mounted": True, "readOnly": False, "usedPercent": 10.0, **row}}}
+
+    def severities(self, findings):
+        return [(item["id"], item["severity"]) for item in findings]
+
+    def test_missing_mount_pages_and_skips_usage(self) -> None:
+        # Unmounted, statvfs reads the root filesystem underneath, so its percent must not be reported.
+        result = alerting.check_storage(self.mounts(mounted=False, usedPercent=95.0), NOW)
+        self.assertEqual([("storage-mount:/srv/storage", "page")], self.severities(result))
+
+    def test_read_only_mount_pages(self) -> None:
+        result = alerting.check_storage(self.mounts(readOnly=True), NOW)
+        self.assertEqual([("storage-mount:/srv/storage", "page")], self.severities(result))
+        self.assertIn("read-only", result[0]["detail"])
+
+    def test_usage_thresholds(self) -> None:
+        severity = lambda pct: [item["severity"] for item in alerting.check_storage(self.mounts(usedPercent=pct), NOW)]
+        self.assertEqual([], severity(79.9))
+        self.assertEqual(["warn"], severity(80))
+        self.assertEqual(["page"], severity(90))
+
+    def test_unknown_and_unconfigured(self) -> None:
+        self.assertIsNone(alerting.check_storage({}, NOW))
+        self.assertEqual([], alerting.check_storage({"storage": {}}, NOW))
+        state, _ = alerting.evaluate(self.mounts(mounted=False), {}, NOW)
+        state, events = alerting.evaluate({}, state, NOW + 60)
+        self.assertEqual(["storage-mount:/srv/storage"], ids(state["alerts"]))  # unknown keeps the page open
+        self.assertEqual([], events)
+
+    def health(self, age=HOUR, **disk):
+        row = {"mounted": True, "passed": True, "reallocated": 0, "pending": 0, "offlineUncorrectable": 0, **disk}
+        return {"storageHealth": {"checkedAt": alerting.iso(NOW - age), "disks": {self.MOUNT: row}}}
+
+    def test_smart_health(self) -> None:
+        check = lambda doc: self.severities(alerting.check_storage_health(doc, NOW))
+        self.assertEqual([], check(self.health()))
+        self.assertEqual([("smart:/srv/storage", "page")], check(self.health(passed=False)))
+        self.assertEqual([("smart:/srv/storage", "page")], check(self.health(pending=3)))
+        self.assertEqual([("smart:/srv/storage", "page")], check(self.health(offlineUncorrectable=1)))
+        self.assertEqual([("smart:/srv/storage", "warn")], check(self.health(reallocated=8)))
+        self.assertEqual([("smart:/srv/storage", "warn")], check(self.health(error="smartctl failed")))
+        self.assertEqual([("smart:/srv/storage", "page")], check(self.health(exitStatus=16)))  # prefail attribute at threshold
+        self.assertEqual([("smart:/srv/storage", "page")], check(self.health(exitStatus=8)))
+        self.assertEqual([], check(self.health(mounted=False, passed=None)))  # the mount check owns a missing disk
+
+    def test_smart_status_goes_stale_after_26_hours(self) -> None:
+        self.assertEqual([], alerting.check_storage_health(self.health(age=26 * HOUR), NOW))
+        stale = alerting.check_storage_health(self.health(age=26 * HOUR + 1), NOW)
+        self.assertEqual([("smart-stale", "warn")], self.severities(stale))
+        self.assertIsNone(alerting.check_storage_health({}, NOW))
+        never_written = {"storageHealth": {}}
+        self.assertEqual([("smart-stale", "warn")], self.severities(alerting.check_storage_health(never_written, NOW)))
+        self.assertEqual([], alerting.check_storage_health({"storageHealth": {"configured": False}}, NOW))
+
+    def test_stale_status_keeps_an_open_failing_disk_page(self) -> None:
+        state, _ = alerting.evaluate(self.health(pending=2), {}, NOW)
+        state, events = alerting.evaluate(self.health(age=27 * HOUR, pending=2), state, NOW + 60)
+        self.assertEqual(["smart-stale", "smart:/srv/storage"], ids(state["alerts"]))
+        self.assertEqual(["opened"], [event["event"] for event in events])
+
+    def test_removing_the_mount_from_config_resolves_its_alerts(self) -> None:
+        state, _ = alerting.evaluate({**self.health(pending=2), **self.mounts(mounted=False)}, {}, NOW)
+        state, events = alerting.evaluate({"storage": {}, "storageHealth": {"configured": False}}, state, NOW + 60)
+        self.assertEqual([], state["alerts"])
+        self.assertEqual(["resolved", "resolved"], [event["event"] for event in events])
+
+    def test_collector_asks_systemd_for_mount_state(self) -> None:
+        # ext4 errors=remount-ro flips only the superblock: systemd's unit Options can still say rw.
+        def run(argv):
+            if argv[0] == "systemd-escape":
+                return Completed("srv-storage.mount\n")
+            if argv[0] == "findmnt":
+                self.assertEqual(["findmnt", "-n", "-o", "FS-OPTIONS", "--mountpoint", self.MOUNT], argv)
+                return Completed(superblock.pop(0))
+            self.assertEqual(["systemctl", "show", "-p", "ActiveState", "srv-storage.mount"], argv)
+            return Completed(shown.pop(0))
+
+        shown = ["ActiveState=active\n", "ActiveState=active\n", "ActiveState=inactive\n"]
+        superblock = ["rw,errors=remount-ro\n", "ro,errors=remount-ro\n"]
+        usage = SimpleNamespace(total=100, used=42, free=58)
+        with mock.patch.object(alert_script.shutil, "disk_usage", return_value=usage):
+            rows = [alert_script.storage_mounts(run, [self.MOUNT])[self.MOUNT] for _ in range(3)]
+        self.assertEqual({"mounted": True, "readOnly": False, "usedPercent": 42.0}, rows[0])
+        self.assertTrue(rows[1]["readOnly"])
+        self.assertEqual({"mounted": False, "readOnly": False, "usedPercent": None}, rows[2])
+        self.assertIsNone(alert_script.storage_mounts(lambda argv: None, [self.MOUNT]))  # unknown, not healthy
+
+    def test_health_input_distinguishes_unconfigured_missing_and_present(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(alert_script, "storage_mounts", return_value={}):
+            repo = Path(directory)
+            self.assertEqual({"configured": False}, alert_script.collect_inputs(repo, {}, lambda argv: None)["storageHealth"])
+            (repo / "config" / "argus").mkdir(parents=True)
+            (repo / "config" / "argus" / "host-storage.json").write_text(json.dumps({"mounts": [self.MOUNT]}))
+            self.assertEqual({}, alert_script.collect_inputs(repo, {}, lambda argv: None)["storageHealth"])
+
+    def test_configured_mounts_come_from_the_repo_config(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config" / "argus"
+            config.mkdir(parents=True)
+            self.assertEqual([], alert_script.configured_mounts(Path(directory)))
+            (config / "host-storage.json").write_text(json.dumps({"mounts": ["/srv/storage", 7, "relative"]}))
+            self.assertEqual(["/srv/storage"], alert_script.configured_mounts(Path(directory)))
+        self.assertIn("/srv/storage", alert_script.configured_mounts(ROOT))
+
+
 class UnitFilesTest(unittest.TestCase):
     def read(self, relative: str) -> str:
         return (ROOT / relative).read_text()

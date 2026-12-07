@@ -34,6 +34,7 @@ from argus_common import audit, root
 Run = Callable[[list[str]], "subprocess.CompletedProcess[str] | None"]
 DB_BACKUP_UNIT = "argus-workload-db-backup@{name}.service"
 FILE_BACKUP_UNITS = {"hastur": "argus-hastur-backup.service", "career-ops-production": "argus-career-ops-backup.service"}
+STORAGE_CONFIG = "config/argus/host-storage.json"
 TYPED_DOMAINS = {"personal-managed", "personal-sandbox", "work-sandbox"}
 
 
@@ -255,8 +256,42 @@ def certificates(run: Run, workloads: list[dict], fetch: Callable[[str, int], st
     return rows or None
 
 
+def configured_mounts(repo: Path) -> list[str]:
+    """Storage mounts this host must keep (D031), from config/argus/host-storage.json."""
+    mounts = _load(repo, STORAGE_CONFIG).get("mounts")
+    return [m for m in mounts if isinstance(m, str) and m.startswith("/")] if isinstance(mounts, list) else []
+
+
+def storage_mounts(run: Run, mounts: list[str]) -> dict[str, dict] | None:
+    """Mounted comes from systemd (PID 1's table). Read-only comes from the superblock options, which
+    ProtectSystem=strict does not change and which ext4's errors=remount-ro flips without a mount event
+    (so systemd's own Options can still say rw). This process's statvfs flags are useless: strict makes
+    every mount look read-only here."""
+    rows: dict[str, dict] = {}
+    for mount in mounts:
+        unit = run(["systemd-escape", "--path", "--suffix=mount", mount])
+        shown = run(["systemctl", "show", "-p", "ActiveState", unit.stdout.strip()]) if _ok(unit) else None
+        if not _ok(shown):
+            return None  # one unreadable mount makes the whole check unknown, so its open page stays open
+        mounted = shown.stdout.strip() == "ActiveState=active"
+        used, read_only = None, False
+        if mounted:
+            superblock = run(["findmnt", "-n", "-o", "FS-OPTIONS", "--mountpoint", mount])
+            if not _ok(superblock):
+                return None
+            read_only = "ro" in superblock.stdout.strip().split(",")
+            try:
+                usage = shutil.disk_usage(mount)
+                used = usage.used / (usage.used + usage.free) * 100
+            except OSError:
+                pass  # usage unknown; the mount and read-only checks still run
+        rows[mount] = {"mounted": mounted, "readOnly": read_only, "usedPercent": used}
+    return rows
+
+
 def collect_inputs(repo: Path, previous_failures: dict[str, int], run: Run = run_command) -> dict[str, Any]:
     workloads = typed_workloads(repo)
+    mounts = configured_mounts(repo)
     probes = probe_workloads(workloads) if workloads else {}
     usage = shutil.disk_usage("/")
     names = [name for name in os.environ.get("ARGUS_ALERT_DB_BACKUPS", "kadath").split(",") if name]
@@ -271,6 +306,9 @@ def collect_inputs(repo: Path, previous_failures: dict[str, int], run: Run = run
         "healthSeverity": {item["id"]: item["severity"] for item in workloads},
         "exitedContainers": exited_containers(run, repo),
         "diskPercent": usage.used / (usage.used + usage.free) * 100,
+        "storage": storage_mounts(run, mounts) if mounts else {},
+        # {} (never written or unreadable) reads as stale; {"configured": False} resolves leftover SMART alerts.
+        "storageHealth": (sources.read_dict(repo / "runtime" / "storage" / "health.json") or {}) if mounts else {"configured": False},
         "deployBehind": deploy_behind(run, repo),
         "egressDrift": egress_drift(run, [item["id"] for item in workloads]),
         "m1Drift": m1_drift(repo),
