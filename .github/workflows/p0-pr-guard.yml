@@ -38,13 +38,15 @@ jobs:
               "- [x] No Tailscale Funnel was enabled.",
               "- [x] No router ports were opened.",
           ]
-          # D027 (docs/ARGUS_V1_DECISIONS.md) authorizes exactly one public route; only that exact
-          # declaration may stand in for the three exposure confirmations.
-          approved_route = (
+          # D027 and D032 (docs/ARGUS_V1_DECISIONS.md) authorize exactly two public routes; only those
+          # exact declarations may stand in for the three exposure confirmations.
+          approved_routes = (
               "- [x] Approved public route under D027: nodens-production at nodens.dev and www.nodens.dev "
-              "through a named Cloudflare tunnel; no other workload, hostname or tunnel."
+              "through a named Cloudflare tunnel; no other workload, hostname or tunnel.",
+              "- [x] Approved public route under D032: concordance-archive at concordance.nodens.dev "
+              "through the D027 named Cloudflare tunnel; no other workload, hostname or tunnel.",
           )
-          if approved_route not in body:
+          if not any(route in body for route in approved_routes):
               required += [
                   "- [x] No Cloudflare tunnel was started or enabled.",
                   "- [x] No DNS records were created.",

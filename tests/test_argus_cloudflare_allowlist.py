@@ -77,7 +77,10 @@ class AllowlistShapeTests(unittest.TestCase):
     def test_shipped_exposure_config_allowlists_only_the_d027_route_over_named_tunnels(self) -> None:
         config = json.loads((ROOT / "config" / "exposure.json").read_text())
         cloudflare = config["providers"]["cloudflare"]
-        self.assertEqual({"nodens-production": ("nodens.dev", "www.nodens.dev")}, public_allowlist(config))
+        self.assertEqual(
+            {"nodens-production": ("nodens.dev", "www.nodens.dev"), "concordance-archive": ("concordance.nodens.dev",)},
+            public_allowlist(config),
+        )
         self.assertTrue(provider_ready(config))
         self.assertIs(False, cloudflare["allowQuickTunnels"])
         self.assertIs(False, cloudflare["default"])

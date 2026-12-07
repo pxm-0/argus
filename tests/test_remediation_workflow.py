@@ -102,6 +102,19 @@ Acceptance summaries
         for still_required in ("- [x] No Tailscale Funnel was enabled.\n", "- [x] No router ports were opened.\n"):
             self.assertNotEqual(0, self.run_guard(approved.replace(still_required, "")).returncode, still_required)
 
+    D032_ROUTE = (
+        "- [x] Approved public route under D032: concordance-archive at concordance.nodens.dev "
+        "through the D027 named Cloudflare tunnel; no other workload, hostname or tunnel."
+    )
+
+    def test_guard_accepts_the_d032_route_only_verbatim(self) -> None:
+        approved = self.without_exposure_boxes().replace("- [x] No router ports", self.D032_ROUTE + "\n- [x] No router ports")
+        self.assertEqual(0, self.run_guard(approved).returncode, self.run_guard(approved).stdout)
+        for wider in ("concordance-editor at concordance.nodens.dev", "concordance-archive at concordance.nodens.dev and editor.nodens.dev"):
+            body = approved.replace("concordance-archive at concordance.nodens.dev", wider)
+            self.assertNotEqual(0, self.run_guard(body).returncode, wider)
+        self.assertNotEqual(0, self.run_guard(approved.replace("- [x] No Tailscale Funnel was enabled.\n", "")).returncode)
+
     def test_current_documentation_has_distinct_paths(self) -> None:
         index = (ROOT / "docs" / "README.md").read_text()
         for heading in ("## Operator", "## Contributor", "## Architecture", "## Historical Record"):
