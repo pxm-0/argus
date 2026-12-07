@@ -85,6 +85,28 @@
       },
       "lastAppliedAt": "",
       "lastError": ""
+    },
+    "concordance-archive": {
+      "desired": "none",
+      "effective": "none",
+      "urls": {
+        "local": "",
+        "tailnet": "",
+        "cloudflare": ""
+      },
+      "lastAppliedAt": "",
+      "lastError": ""
+    },
+    "concordance-editor": {
+      "desired": "none",
+      "effective": "none",
+      "urls": {
+        "local": "",
+        "tailnet": "",
+        "cloudflare": ""
+      },
+      "lastAppliedAt": "",
+      "lastError": ""
     }
   }
 }

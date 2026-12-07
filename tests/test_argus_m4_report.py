@@ -30,6 +30,16 @@ class M4ReportTest(unittest.TestCase):
         self.assertTrue(report["complete"])
         self.assertEqual(1, report["targetCount"])
 
+    def test_report_accepts_a_classified_workload_with_admission_denied(self) -> None:
+        candidate = {
+            "realm": "personal", "zone": "managed", "stage": "production",
+            "trustDomain": "personal-managed", "status": "classified", "admission": "denied",
+        }
+        report = classification_report(
+            [{"id": "candidate"}], {"workloads": {}}, {"workloads": {"candidate": candidate}},
+        )
+        self.assertTrue(report["complete"])
+
     def test_report_allows_personal_sandbox_staging_only(self) -> None:
         base = {"realm":"personal","zone":"sandbox","trustDomain":"personal-sandbox","status":"classified","admission":"allowed"}
         staging = classification_report([{"id":"s"}], {"workloads":{}}, {"workloads":{"s":{**base,"stage":"staging"}}})

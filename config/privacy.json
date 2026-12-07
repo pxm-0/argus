@@ -50,6 +50,18 @@
       "reason": "Operator's real career data (CV, tracker, reports, contacts): personal PII; tailnet-only, no login, shared with the CLI run as oreo.",
       "updatedAt": "2026-12-02",
       "updatedBy": "operator-review"
+    },
+    "concordance-archive": {
+      "privacy": "unclassified",
+      "reason": "Reviewed onboarding candidate pending privacy review.",
+      "updatedAt": "",
+      "updatedBy": "argus-workload-onboard"
+    },
+    "concordance-editor": {
+      "privacy": "unclassified",
+      "reason": "Reviewed onboarding candidate pending privacy review.",
+      "updatedAt": "",
+      "updatedBy": "argus-workload-onboard"
     }
   }
 }

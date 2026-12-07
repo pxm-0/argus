@@ -29,6 +29,7 @@ from argus_cloudflare_allowlist import (
     unreadable_evidence,
 )
 from argus_common import checkout_root, load_json, print_json, root
+from argus_m4_report import classification_report
 from argus_sudoers import findings as sudoers_findings, parse_entries as parse_sudoers
 
 
@@ -95,25 +96,24 @@ def config_valid(checks: list[dict[str, Any]]) -> None:
 
 
 def argus_quarantine_checks(checks: list[dict[str, Any]]) -> None:
-    tracked = {str(item.get("id")) for item in load_json("workloads.json").get("workloads", [])}
-    baseline = load_json("argus/legacy-classification.json")
-    classified = baseline.get("workloads", {})
-    expected = {
-        "realm": "unclassified",
-        "zone": "legacy",
-        "stage": "none",
-        "trustDomain": "legacy-rootful",
-        "status": "legacy-unclassified",
-        "admission": "denied",
-    }
-    invalid = sorted(
-        workload_id
-        for workload_id, classification in classified.items()
-        if not isinstance(classification, dict)
-        or any(classification.get(key) != value for key, value in expected.items())
+    report = classification_report(
+        load_json("workloads.json").get("workloads", []),
+        load_json("argus/legacy-classification.json"),
+        load_json("argus/workload-classification.json"),
     )
-    add(checks, tracked == set(classified), "every tracked workload has an Argus quarantine record")
-    add(checks, not invalid, "Argus legacy classifications are fail-closed", workloads=invalid)
+    missing = report["missingClassification"]
+    unknown = report["unknownClassification"]
+    invalid = sorted(set(
+        report["nonQuarantineClassification"] + report["invalidTargetClassification"]
+    ))
+    add(
+        checks,
+        not missing and not unknown,
+        "tracked workloads have matching placement or quarantine records",
+        missing=missing,
+        unknown=unknown,
+    )
+    add(checks, not invalid, "Argus workload classifications are fail-closed", workloads=invalid)
     rules = load_json("policy.json").get("rules", {})
     add(checks, rules.get("allowNewLegacyRootfulAdmission") is False, "new legacy-rootful admission denied")
     add(checks, rules.get("requireLegacyUnclassifiedQuarantine") is True, "legacy quarantine required")

@@ -400,11 +400,12 @@ class ArgusLegacyInventoryTest(unittest.TestCase):
             self.assertEqual({"ok": True}, json.loads(destination.read_text()))
             self.assertFalse(destination.with_suffix(".json.tmp").exists())
 
-    def test_every_tracked_workload_is_quarantined_and_new_admission_is_denied(self) -> None:
+    def test_legacy_quarantine_covers_workloads_without_a_target_placement(self) -> None:
         tracked = json.loads((ROOT / "config" / "workloads.json").read_text())["workloads"]
         baseline = json.loads((ROOT / "config" / "argus" / "legacy-classification.json").read_text())
+        placements = json.loads((ROOT / "config" / "argus" / "workload-classification.json").read_text())
         policy = json.loads((ROOT / "config" / "policy.json").read_text())
-        self.assertEqual({item["id"] for item in tracked}, set(baseline["workloads"]))
+        self.assertEqual({item["id"] for item in tracked}, set(baseline["workloads"]) | set(placements["workloads"]))
         for classification in baseline["workloads"].values():
             self.assertEqual("legacy-unclassified", classification["status"])
             self.assertEqual("denied", classification["admission"])
@@ -437,6 +438,7 @@ class ArgusLegacyInventoryTest(unittest.TestCase):
 
         fixtures = {
             "workloads.json": {"workloads": [{"id": "one"}, {"id": "two"}]},
+            "argus/workload-classification.json": {"workloads": {}},
             "argus/legacy-classification.json": {
                 "workloads": {
                     "one": {

@@ -19,13 +19,15 @@ def _valid_target(state: Any) -> bool:
         and stage in allowed_stages(realm, zone)
         and state.get("trustDomain") == expected_domain
         and state.get("status") == "classified"
-        and state.get("admission") == "allowed"
+        and state.get("admission") in ("allowed", "denied")
     )
 
 def classification_report(workloads: list[dict[str, Any]], classifications: dict[str, Any], placements: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not isinstance(classifications, dict) or (placements is not None and not isinstance(placements, dict)):
+        raise ValueError("classification and placement registries must be objects")
     declared = {str(item.get("id")) for item in workloads if isinstance(item, dict) and item.get("id")}
-    mapped = classifications.get("workloads", {}) if isinstance(classifications, dict) else {}
-    placed = placements.get("workloads", {}) if isinstance(placements, dict) else {}
+    mapped = classifications.get("workloads", {})
+    placed = placements.get("workloads", {}) if placements is not None else {}
     if not isinstance(mapped, dict):
         raise ValueError("classification workloads must be an object")
     if not isinstance(placed, dict):
