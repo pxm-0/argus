@@ -123,14 +123,15 @@ KADATH_STAGING_RULE = '    iifname "argus-kdth-stg" oifname "argus-kdth-stg" acc
 TYPED_RULES = KADATH_STAGING_RULE + STAGING_RULE
 # Every deploy-enabled project in personal-managed gets its bridge rule.
 CROP_PROD_RULE = '    iifname "argus-crop-prd" oifname "argus-crop-prd" accept;\n'
+CCDA_PROD_RULE = '    iifname "argus-ccda-prd" oifname "argus-ccda-prd" accept;\n'
 NDNS_PROD_RULE = '    iifname "argus-ndns-prd" oifname "argus-ndns-prd" accept;\n'
-PROD_RULE = CROP_PROD_RULE + NDNS_PROD_RULE
+PROD_RULE = CROP_PROD_RULE + CCDA_PROD_RULE + NDNS_PROD_RULE
 HASTUR_RULE = '    iifname "argus-hastur" oifname "argus-hastur" accept;\n'
 
 
 def with_prod_rules(policy: str) -> str:
     # Forward rules render sorted by bridge name.
-    policy = policy.replace(HASTUR_RULE, CROP_PROD_RULE + HASTUR_RULE, 1)
+    policy = policy.replace(HASTUR_RULE, CROP_PROD_RULE + CCDA_PROD_RULE + HASTUR_RULE, 1)
     return policy.replace('"argus-kadath" accept;\n', '"argus-kadath" accept;\n' + NDNS_PROD_RULE, 1)
 
 
@@ -244,7 +245,7 @@ class TypedDeployProjectTests(unittest.TestCase):
         self.assertEqual(absent["planDigest"], running["planDigest"])
         self.assertNotIn("nodens-production", {item["project"] for item in running["containers"]})
         self.assertNotIn('"argus-ndns-prd" oifname "tap0"', running["rendered"])
-        self.assertEqual({"career-ops-production": "argus-crop-prd", "nodens-production": "argus-ndns-prd"}, module.discover_runtime(
+        self.assertEqual({"career-ops-production": "argus-crop-prd", "concordance-archive": "argus-ccda-prd", "nodens-production": "argus-ndns-prd"}, module.discover_runtime(
             ROOT, "personal-managed", RuntimeRunner([*SANDBOX, PRODUCTION])
         )["typedBridges"])
 

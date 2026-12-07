@@ -39,7 +39,7 @@
   },
   "operations": {
     "health": {
-      "allowed": false
+      "allowed": true
     },
     "logs": {
       "allowed": false
@@ -48,13 +48,13 @@
       "allowed": false
     },
     "deploy": {
-      "allowed": false
+      "allowed": true
     },
     "start": {
-      "allowed": false
+      "allowed": true
     },
     "stop": {
-      "allowed": false
+      "allowed": true
     },
     "backup": {
       "allowed": false
@@ -93,7 +93,7 @@
   "backup": {
     "backupAllowed": false,
     "restoreAllowed": false,
-    "status": "planned",
+    "status": "configured",
     "source": false,
     "env": false,
     "namedVolumes": [],
@@ -131,7 +131,7 @@
       "Public exposure and runtime mutation are denied by default.",
       "Only source/compose.yml is tracked: it pins domain-local image IDs, declares no published ports, and binds the release tree read-only from a server-local path outside git.",
       "Tailnet-only Serve route. Never Funnel, Cloudflare or a public listener; the D032 public route is a later, separate PR.",
-      "Mutation capabilities stay denied until the first promotion PR (release flow step 7)."
+      "Deploy, start, stop and health enabled by the first promotion PR; everything else stays denied."
     ]
   }
 }
