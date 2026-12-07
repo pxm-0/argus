@@ -41,6 +41,14 @@
       "status": "legacy-unclassified",
       "admission": "denied"
     },
+    "concordance-editor": {
+      "realm": "unclassified",
+      "zone": "legacy",
+      "stage": "none",
+      "trustDomain": "legacy-rootful",
+      "status": "legacy-unclassified",
+      "admission": "denied"
+    },
     "hastur": {
       "realm": "unclassified",
       "zone": "legacy",

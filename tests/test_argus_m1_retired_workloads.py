@@ -151,5 +151,14 @@ class RetiredM1WorkloadReconcileTests(unittest.TestCase):
             reconcile_retired_workloads(root, apply=False)
 
 
+class RepositoryRegistryParityTests(unittest.TestCase):
+    def test_repository_registries_list_exactly_the_active_workloads(self) -> None:
+        # The server's M1 sync refuses unless every per-workload registry matches
+        # config/workloads.json; a newly onboarded ID missing from one must fail here first.
+        from argus_m1_retired_workloads import _expected
+
+        _expected(ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()
