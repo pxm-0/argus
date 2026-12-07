@@ -25,6 +25,22 @@
       "status": "legacy-unclassified",
       "admission": "denied"
     },
+    "concordance-archive": {
+      "realm": "unclassified",
+      "zone": "legacy",
+      "stage": "none",
+      "trustDomain": "legacy-rootful",
+      "status": "legacy-unclassified",
+      "admission": "denied"
+    },
+    "concordance-archive-staging": {
+      "realm": "unclassified",
+      "zone": "legacy",
+      "stage": "none",
+      "trustDomain": "legacy-rootful",
+      "status": "legacy-unclassified",
+      "admission": "denied"
+    },
     "hastur": {
       "realm": "unclassified",
       "zone": "legacy",

@@ -125,6 +125,7 @@ class DriftTests(unittest.TestCase):
     def test_repo_registers_the_nodens_promotion(self) -> None:
         self.assertEqual("nodens-production", release.load_registry(ROOT)["nodens-staging"]["promotesTo"])
         self.assertEqual("career-ops-production", release.load_registry(ROOT)["career-ops-staging"]["promotesTo"])
+        self.assertEqual("concordance-archive", release.load_registry(ROOT)["concordance-archive-staging"]["promotesTo"])
 
     def test_data_dir_may_differ_by_trust_domain_but_no_other_host_path(self) -> None:
         mount = "    volumes:\n      - type: bind\n        source: {}\n        target: /data\n"

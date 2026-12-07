@@ -73,6 +73,12 @@ workloads/career-ops-staging/source/*
 !workloads/career-ops-production/source/
 workloads/career-ops-production/source/*
 !workloads/career-ops-production/source/compose.yml
+!workloads/concordance-archive-staging/source/
+workloads/concordance-archive-staging/source/*
+!workloads/concordance-archive-staging/source/compose.yml
+!workloads/concordance-archive/source/
+workloads/concordance-archive/source/*
+!workloads/concordance-archive/source/compose.yml
 
 # Secrets and env
 .env

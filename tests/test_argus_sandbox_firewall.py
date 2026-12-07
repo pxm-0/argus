@@ -207,6 +207,7 @@ class TypedDeployProjectTests(unittest.TestCase):
         self.assertEqual(
             {
                 "career-ops-staging": {"project": "career-ops-staging", "bridge": "argus-crop-stg"},
+                "concordance-archive-staging": {"project": "concordance-archive-staging", "bridge": "argus-ccda-stg"},
                 "kadath-staging": {"project": "kadath-staging", "bridge": "argus-kdth-stg"},
                 "nodens-staging": {"project": "nodens-staging", "bridge": "argus-ndns-stg"},
             },
@@ -222,7 +223,7 @@ class TypedDeployProjectTests(unittest.TestCase):
             module.build_plan(ROOT, "personal-sandbox", RuntimeRunner([SANDBOX[0], STAGING]), now=self.NOW)
 
     def test_nodens_compose_files_pin_their_manifest_bridge(self, _child: mock.Mock) -> None:
-        for workload in ("career-ops-staging", "career-ops-production", "kadath-staging", "nodens-staging", "nodens-production"):
+        for workload in ("career-ops-staging", "career-ops-production", "concordance-archive-staging", "concordance-archive", "kadath-staging", "nodens-staging", "nodens-production"):
             manifest = json.loads((ROOT / "workloads" / workload / "manifest.json").read_text())
             bridge = manifest["runtime"]["compose"]["bridge"]
             self.assertLessEqual(len(bridge), 15)
