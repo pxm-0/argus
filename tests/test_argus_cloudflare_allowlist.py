@@ -883,6 +883,7 @@ class ActivateScriptTests(unittest.TestCase):
                 "lower_effective": lambda *args: calls["lower"].append(args),
                 "regenerate_dashboard": lambda quiet=False: None,
                 "audit": lambda *args, **kwargs: None,
+                "sleep": lambda seconds: None,
                 **(overrides or {}),
             }
             with patch.dict(globals_, replacements), patch.object(sys, "argv", ["argus-cloudflare-activate", *argv]), redirect_stdout(io.StringIO()) as out:
@@ -991,6 +992,25 @@ class ActivateScriptTests(unittest.TestCase):
         code, result, applied = self.run_main(self.PUBLIC_ARGS, probe={"status": 403, "accessBlocked": True}, mode="public")
         self.assertEqual((2, []), (code, applied))
         self.assertEqual(PREVIOUS, result["final"])
+
+    def test_probe_waits_for_the_restarted_tunnel_to_reconnect(self) -> None:
+        # Regression: cloudflared restarts on reload and the edge answers 530 until the tunnel is back.
+        answers = [{"status": 530, "accessBlocked": False}, {"status": "fail", "accessBlocked": False}, PUBLIC_PROBE]
+        code, result, applied = self.run_main(self.PUBLIC_ARGS, probe=lambda url: answers.pop(0), mode="public")
+        self.assertEqual(0, code)
+        self.assertEqual([(WORKLOAD, "cloudflare-public", "argus-cloudflare-activate")], applied)
+        self.assertEqual(3, len(result["probes"]))
+        self.assertEqual(PUBLIC_PROBE, result["evidence"][0]["unauthenticatedProbes"][HOST])
+
+    def test_a_tunnel_that_never_reconnects_still_fails_and_restores_ingress(self) -> None:
+        down = {"status": 530, "accessBlocked": False}
+        code, result, applied = self.run_main(self.PUBLIC_ARGS, probe=down, mode="public", overrides={"PROBE_WAIT_SECONDS": 0})
+        self.assertEqual((2, []), (code, applied))
+        self.assertEqual(PREVIOUS, result["final"])
+
+    def test_a_definite_answer_is_not_retried(self) -> None:
+        code, result, _ = self.run_main(self.PUBLIC_ARGS, probe={"status": 403, "accessBlocked": True}, mode="public")
+        self.assertEqual((2, 1), (code, len(result["probes"])))
 
     def test_public_activation_needs_the_policy_phrase(self) -> None:
         args = [*self.PUBLIC_ARGS[:-1], activation.ACCESS_CONFIRMATION]
