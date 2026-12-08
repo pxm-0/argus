@@ -23,9 +23,11 @@ dump and a restore test.
     Concordance's `images` workflow. They read `X_FILE` into `X`, and run as
     non-root without pnpm.
   - `postgres` and the ingress Caddy reuse the IDs the cells already hold.
-- **Pins:** `argus release pin` and `argus promote` move only the
-  `control-plane` line. Pin `publisher` and `runner` in both compose files in
-  one reviewed PR.
+- **Pins:** pin all three from one build in one PR:
+  `argus release pin concordance-editor-staging --image <control-plane ref>
+  --image <publisher ref> --image <runner ref>`. `argus promote
+  concordance-editor-staging` then carries every `ghcr.io/pxm-0` pin to prod.
+  Deploys take the control-plane ID.
 - **Secrets and per-stage values:** files under
   `/var/lib/argus/<side>-secrets/<workload>/`:
   - `app_origin`

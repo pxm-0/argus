@@ -41,10 +41,14 @@ def load_server(runtime: Path):
 class OperationApiTests(unittest.TestCase):
     def test_lifecycle_confirmation_phrases_bind_exact_operation_intent(self) -> None:
         self.assertEqual(
-            "deploy demo sha256:" + "a" * 64,
+            "deploy demo " + "a" * 12,
             self.server.confirmation_phrase(
                 "demo", "workload.deploy", {"targetRevision": "sha256:" + "a" * 64}
             ),
+        )
+        self.assertEqual(
+            "deploy demo sha256:feed",
+            self.server.confirmation_phrase("demo", "workload.deploy", {"targetRevision": "sha256:feed"}),
         )
         self.assertEqual(
             "restore demo run-1",

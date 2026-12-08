@@ -374,7 +374,9 @@ argus operation show 00000000-0000-0000-0000-000000000000 --json
 
 `server-mutation` — `argus release import <workload> --image <ref>`
 
-`server-mutation` — `argus release pin <workload> --image <ref>`
+`server-mutation` — `argus release pin <workload> --image <ref> [--image <ref> ...]` (one `--image` per service, matched by the repository its current pin names)
+
+`argus promote` copies every service pinned to an allowlisted ref. The deploy confirmation is `deploy <workload> <first 12 hex of the ID>`.
 
 `server-mutation` — `argus promote <staging-id> [<production-id>]`
 

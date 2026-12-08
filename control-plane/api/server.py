@@ -336,11 +336,14 @@ def confirmation_phrase(
     parameters: dict[str, Any],
     trust_domain_id: str = "",
 ) -> str:
+    revision = str(parameters.get("targetRevision", ""))
+    # Typed by hand on every deploy: the 12-hex short ID, as in release branch names, not all 64.
+    short_revision = revision[7:19] if re.fullmatch(r"sha256:[0-9a-f]{64}", revision) else revision
     phrases = {
         "workload.restart": workload_id,
         "backup.create": workload_id,
         "access.apply": workload_id,
-        "workload.deploy": f"deploy {workload_id} {parameters.get('targetRevision', '')}",
+        "workload.deploy": f"deploy {workload_id} {short_revision}",
         "workload.start": f"start {workload_id}",
         "workload.stop": f"stop {workload_id}",
         "backup.restore": f"restore {workload_id} {parameters.get('artifactId', '')}",
