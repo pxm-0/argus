@@ -6,7 +6,7 @@ name: nodens-staging
 
 services:
   nodens:
-    image: sha256:bd5026177db1532f3350e0902bd0630cf3af953bb328093fe39cc6e175fe41cb  # ghcr.io/pxm-0/nodens@sha256:bd5026177db1532f3350e0902bd0630cf3af953bb328093fe39cc6e175fe41cb
+    image: sha256:5368a053ce7cac838bbaf1fb9f0aa2faabc011334588295e92afec61103a5a3e  # ghcr.io/pxm-0/nodens@sha256:5368a053ce7cac838bbaf1fb9f0aa2faabc011334588295e92afec61103a5a3e
     restart: unless-stopped
     read_only: true
     tmpfs:
