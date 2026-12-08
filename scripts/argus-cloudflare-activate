@@ -8,6 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Any
 
 from argus_admission import evaluate_current
@@ -31,6 +32,11 @@ from argus_state import StateError
 
 
 AUTHENTICATED_CONFIRMATION = "authenticated session gets 200"
+# cloudflared has no in-place reload: it restarts, and until the tunnel re-registers the edge
+# answers 530 (or 502/503) or the connection fails. Those answers say nothing about Access yet.
+TUNNEL_NOT_READY = {502, 503, 530, "fail"}
+PROBE_WAIT_SECONDS = 60
+PROBE_INTERVAL_SECONDS = 2
 
 
 def access_blocked(status: int, headers: Any) -> bool:
@@ -54,6 +60,16 @@ def external_probe(url: str) -> dict[str, Any]:
         return {"status": exc.code, "accessBlocked": access_blocked(exc.code, exc.headers or {})}
     except (urllib.error.URLError, OSError) as exc:
         return {"status": "fail", "accessBlocked": False, "error": exc.__class__.__name__}
+
+
+def settled_probe(url: str) -> dict[str, Any]:
+    """Probe until the edge stops reporting the tunnel as down, or the wait runs out; return the last answer."""
+    deadline = monotonic() + PROBE_WAIT_SECONDS
+    result = external_probe(url)
+    while result["status"] in TUNNEL_NOT_READY and monotonic() < deadline:
+        sleep(PROBE_INTERVAL_SECONDS)
+        result = external_probe(url)
+    return result
 
 
 def operator_confirms_authenticated(hostnames: tuple[str, ...]) -> bool:
@@ -150,7 +166,7 @@ def main() -> int:
 
     reload_result = {"ok": True, "skipped": True} if args.no_reload else reload_cloudflared()
     # Probe every published hostname: one Access app missing a hostname must not pass.
-    probes = {host: external_probe(f"https://{host}") for host in hostnames} if reload_result["ok"] else {}
+    probes = {host: settled_probe(f"https://{host}") for host in hostnames} if reload_result["ok"] else {}
     evidence = {
         "ok": True,
         "workloadId": args.workload_id,
