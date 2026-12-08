@@ -115,7 +115,8 @@
       "tailnet": {
         "enabled": true,
         "mode": "tailscale-serve",
-        "url": "https://oreochiserver.tail0a3a58.ts.net:8456"
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8456",
+        "probePath": "/healthz"
       },
       "cloudflare": {
         "enabled": false,
@@ -141,7 +142,8 @@
       "tailnet": {
         "enabled": true,
         "mode": "tailscale-serve",
-        "url": "https://oreochiserver.tail0a3a58.ts.net:8455"
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8455",
+        "probePath": "/healthz"
       },
       "cloudflare": {
         "enabled": false,
