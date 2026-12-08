@@ -522,5 +522,91 @@ class DatabaseBackupTest(unittest.TestCase):
         self.assertIn("OnFailure=argus-alert-unit@%n.service", service)
 
 
+class HostPostgresBackupTest(unittest.TestCase):
+    """#58: yog-sothoth's databases live in the host cluster, not a sandbox container."""
+
+    def run_backup(self, fail_verify_for: str | None = None):
+        import unittest.mock as mock
+        calls, published = [], []
+
+        def fake_run(argv, **kwargs):
+            calls.append(list(argv))
+            if argv[:4] == ["runuser", "-u", "postgres", "--"] and "pg_dump" in argv:
+                kwargs["stdout"].write(b"PGDMP-" + argv[-1].encode())
+            if argv[0] == "pg_restore" and fail_verify_for and fail_verify_for in argv[-1]:
+                raise module.subprocess.CalledProcessError(1, argv)
+            return mock.Mock(returncode=0)
+
+        def fake_publish(artifact, recipients, pull, prefix, keep):
+            published.append((artifact.name, prefix, keep))
+            return {"path": f"{pull}/{artifact.name}.age"}
+
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        with mock.patch.object(module, "BACKUP_ROOT", root), \
+                mock.patch.object(module.os, "geteuid", return_value=0), \
+                mock.patch.object(module, "ensure_root_directory", lambda path: path.mkdir(parents=True, exist_ok=True)), \
+                mock.patch.object(module.subprocess, "run", fake_run), \
+                mock.patch.object(module, "publish_encrypted", fake_publish):
+            try:
+                result = module.backup_host("yog-sothoth", root / "recipients.txt")
+            except module.subprocess.CalledProcessError:
+                result = None
+        return root / "yog-sothoth", calls, published, result
+
+    def test_every_database_is_dumped_as_host_postgres_verified_and_published_per_part(self) -> None:
+        directory, calls, published, result = self.run_backup()
+        dumps = [c for c in calls if "pg_dump" in c]
+        self.assertEqual(
+            [["runuser", "-u", "postgres", "--", "pg_dump", "-Fc", "-d", db]
+             for db in ("yogsoth_identity", "yogsoth_project_a", "yogsoth_project_b")],
+            dumps,
+        )
+        self.assertEqual(3, sum(1 for c in calls if c[:2] == ["pg_restore", "--list"]))
+        self.assertEqual(
+            ["yog-sothoth-identity", "yog-sothoth-project-a", "yog-sothoth-project-b"],
+            [prefix for _name, prefix, _keep in published],
+        )
+        for name, prefix, keep in published:
+            # argus-backup-pull groups <name>-<stamp>.dump.age by name and keeps 14 of each.
+            self.assertRegex(name, rf"^{prefix}-\d{{8}}T\d{{6}}Z\.dump$")
+            self.assertEqual(module.RETAINED_COPIES, keep)
+        self.assertEqual(b"PGDMP-yogsoth_identity", next(directory.glob("yog-sothoth-identity-*.dump")).read_bytes())
+        self.assertTrue(result["verified"])
+        self.assertEqual({"identity", "project-a", "project-b"}, set(result["parts"]))
+
+    def test_one_unverifiable_dump_publishes_nothing_and_leaves_no_partial(self) -> None:
+        directory, _calls, published, result = self.run_backup(fail_verify_for="project-b")
+        self.assertIsNone(result)
+        self.assertEqual([], published)
+        self.assertEqual([], list(directory.glob(".*.partial")))
+        self.assertEqual([], list(directory.glob("yog-sothoth-project-b-*.dump")))
+
+    def test_prune_keeps_each_part_separately(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            directory = Path(raw)
+            for day in range(1, 5):
+                for part in ("identity", "project-a"):
+                    (directory / f"yog-sothoth-{part}-202612{day:02d}T023500Z.dump").write_bytes(b"x")
+            removed = module.prune(directory, 2, "yog-sothoth-identity")
+            self.assertEqual(
+                ["yog-sothoth-identity-20261202T023500Z.dump", "yog-sothoth-identity-20261201T023500Z.dump"],
+                removed,
+            )
+            self.assertEqual(4, len(list(directory.glob("yog-sothoth-project-a-*.dump"))))
+
+    def test_host_workloads_have_no_ownership_actions(self) -> None:
+        import sys
+        import unittest.mock as mock
+        argv = ["argus-m5-workload-db-backup", "--workload", "yog-sothoth", "--action", "check-ownership"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(module.os, "geteuid", return_value=0):
+            with self.assertRaisesRegex(module.BackupError, "only to sandboxed"):
+                module.main()
+
+    def test_alert_watches_the_yog_sothoth_backup_by_default(self) -> None:
+        self.assertIn('"kadath,yog-sothoth"', (ROOT / "scripts" / "argus-alert").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

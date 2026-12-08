@@ -294,7 +294,7 @@ def collect_inputs(repo: Path, previous_failures: dict[str, int], run: Run = run
     mounts = configured_mounts(repo)
     probes = probe_workloads(workloads) if workloads else {}
     usage = shutil.disk_usage("/")
-    names = [name for name in os.environ.get("ARGUS_ALERT_DB_BACKUPS", "kadath").split(",") if name]
+    names = [name for name in os.environ.get("ARGUS_ALERT_DB_BACKUPS", "kadath,yog-sothoth").split(",") if name]
     return {
         "failedUnits": failed_units(run),
         "smokeLatest": sources.smoke_latest(repo),
