@@ -137,12 +137,13 @@ class DriftTests(unittest.TestCase):
         self.assertTrue(drift(staging, production + mount.format("/home/oreo/career-ops-data")))
 
     def test_promotion_partner_data_dir_may_differ_by_stage(self) -> None:
-        registry = {"nodens-staging": workload("nodens-staging", "personal-sandbox", promotesTo="nodens-production"),
+        # The COMPOSE fixture's ingress path is managed-*, so nodens-staging keeps that domain here.
+        registry = {"nodens-staging": workload("nodens-staging", promotesTo="nodens-production"),
                     "nodens-production": workload("nodens-production"),
                     "archive-staging": workload("archive-staging", "personal-sandbox", promotesTo="archive"),
                     "archive": workload("archive"),
                     "other": workload("other")}
-        staging_fields = release.allowed_fields(NO_REPO, registry["nodens-staging"], "nodens-staging", "personal-sandbox", registry)
+        staging_fields = release.allowed_fields(NO_REPO, registry["nodens-staging"], "nodens-staging", "personal-managed", registry)
         production_fields = release.allowed_fields(NO_REPO, registry["nodens-production"], "nodens-production", "personal-managed", registry)
         mount = "    volumes:\n      - type: bind\n        source: {}\n        target: /app/releases\n"
         staging = compose("nodens-staging", NEW_ID) + mount.format("/var/lib/argus/sandbox-data/archive-staging")
