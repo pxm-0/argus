@@ -136,26 +136,36 @@ class DriftTests(unittest.TestCase):
         self.assertEqual([], drift(staging, production + mount.format("/var/lib/argus/managed-data/nodens-production")))
         self.assertTrue(drift(staging, production + mount.format("/home/oreo/career-ops-data")))
 
-    def test_promotion_partner_data_dir_may_differ_by_stage(self) -> None:
-        # The COMPOSE fixture's ingress path is managed-*, so nodens-staging keeps that domain here.
+    def test_only_declared_partner_data_dirs_may_differ_by_stage(self) -> None:
         registry = {"nodens-staging": workload("nodens-staging", promotesTo="nodens-production"),
                     "nodens-production": workload("nodens-production"),
                     "archive-staging": workload("archive-staging", "personal-sandbox", promotesTo="archive"),
                     "archive": workload("archive"),
+                    "other-staging": workload("other-staging", "personal-sandbox", promotesTo="other"),
                     "other": workload("other")}
-        staging_fields = release.allowed_fields(NO_REPO, registry["nodens-staging"], "nodens-staging", "personal-managed", registry)
-        production_fields = release.allowed_fields(NO_REPO, registry["nodens-production"], "nodens-production", "personal-managed", registry)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for workload_id in ("nodens-staging", "nodens-production"):
+                manifest = repo / "workloads" / workload_id / "manifest.json"
+                manifest.parent.mkdir(parents=True)
+                manifest.write_text(json.dumps({"runtime": {"compose": {"project": workload_id, "sharedData": ["archive"]}}}))
+            # The COMPOSE fixture's ingress path is managed-*, so nodens-staging keeps that domain here.
+            staging_fields = release.allowed_fields(repo, registry["nodens-staging"], "nodens-staging", "personal-managed", registry)
+            production_fields = release.allowed_fields(repo, registry["nodens-production"], "nodens-production", "personal-managed", registry)
         mount = "    volumes:\n      - type: bind\n        source: {}\n        target: /app/releases\n"
-        staging = compose("nodens-staging", NEW_ID) + mount.format("/var/lib/argus/sandbox-data/archive-staging")
         production = compose("nodens-production", NEW_ID)
 
-        def differs(path: str) -> list[str]:
-            return release.compose_drift(staging, production + mount.format(path), staging_fields, production_fields, "nodens")
+        def differs(staging_path: str, production_path: str) -> list[str]:
+            staging = compose("nodens-staging", NEW_ID) + mount.format(staging_path)
+            return release.compose_drift(staging, production + mount.format(production_path), staging_fields, production_fields, "nodens")
 
-        self.assertEqual([], differs("/var/lib/argus/managed-data/archive"))
-        self.assertTrue(differs("/var/lib/argus/managed-data/other"))
-        self.assertTrue(differs("/var/lib/argus/managed-data/archive-staging"))
-
+        self.assertEqual([], differs("/var/lib/argus/sandbox-data/archive-staging", "/var/lib/argus/managed-data/archive"))
+        # A registered pair the manifest does not declare stays unmasked.
+        self.assertTrue(differs("/var/lib/argus/sandbox-data/other-staging", "/var/lib/argus/managed-data/other"))
+        self.assertTrue(differs("/var/lib/argus/sandbox-data/archive-staging", "/var/lib/argus/managed-data/archive-staging"))
+        # A masked prefix cannot hide a walk out of it.
+        self.assertTrue(differs("/var/lib/argus/sandbox-data/archive-staging/../../sandbox-secrets/x",
+                                "/var/lib/argus/managed-data/archive/../../managed-secrets/x"))
 
 EGRESS = {"bridge": "argus-ccde-idp", "service": "nodens"}
 WITH_IDENTITY = """  identity:
@@ -187,6 +197,11 @@ class DeclaredEgressDriftTests(unittest.TestCase):
         production = with_egress(compose("nodens-production", NEW_ID), "argus-ingress")
         production = production.replace("  nodens:\n", "  nodens:\n    networks:\n      - internal\n", 1)
         self.assertTrue(self.differs(production))
+
+    def test_other_settings_in_the_egress_network_are_drift(self) -> None:
+        production = with_egress(compose("nodens-production", NEW_ID)) + "      com.docker.network.bridge.enable_icc: \"true\"\n"
+        self.assertTrue(self.differs(production))
+        self.assertTrue(self.differs(with_egress(compose("nodens-production", NEW_ID)).replace("  identity:\n", "  identity:\n    driver: macvlan\n")))
 
     def test_egress_network_with_another_bridge_is_drift(self) -> None:
         self.assertTrue(self.differs(with_egress(compose("nodens-production", NEW_ID)).replace("argus-ccde-idp", "argus-other")))

@@ -99,8 +99,9 @@ def allowed_fields(repo: Path, item: dict[str, Any], workload_id: str, domain: s
                    registry: dict[str, dict[str, Any]] | None = None) -> dict[str, str]:
     """Per-workload values that may legitimately differ: project and bridge from the manifest, ingress and data dirs from the trust domain.
 
-    With the registry, a registered promotion pair's data dir is masked on both sides too, so a staging
-    workload may bind its partner's staging data where production binds the partner's production data.
+    With the registry, each registered promotion pair the manifest names in runtime.compose.sharedData (by
+    production id) has its data dir masked by stage too, so staging may bind that partner's staging data where
+    production binds its production data. Undeclared pairs stay unmasked and show as drift.
     """
     compose = manifest_compose(repo, workload_id)  # {} without a manifest: only the registry project name is masked, so a bridge difference refuses
     fields = {"PROJECT": str(compose.get("project") or item.get("runtime", {}).get("composeProject") or workload_id),
@@ -109,10 +110,12 @@ def allowed_fields(repo: Path, item: dict[str, Any], workload_id: str, domain: s
     if compose.get("bridge"):
         fields["BRIDGE"] = str(compose["bridge"])
     staging_side = bool(item.get("promotesTo"))
+    shared = compose.get("sharedData")
+    shared = set(shared) if isinstance(shared, list) else set()
     for pair_id, pair in sorted((registry or {}).items()):
         target = pair.get("promotesTo")
         target_item = (registry or {}).get(str(target))
-        if not isinstance(target, str) or target_item is None:
+        if not isinstance(target, str) or target not in shared or target_item is None:
             continue
         side_id, side = (pair_id, pair) if staging_side else (target, target_item)
         fields[f"DATA@{target}"] = data_dir(str(side.get("migration", {}).get("targetTrustDomain", "")), side_id)
@@ -134,14 +137,22 @@ def strip_declared_egress(text: str, egress: Any) -> str:
     block = next(((a, b) for a, b in zip(starts, starts[1:]) if any(bridge.fullmatch(line) for line in lines[a:b])), None)
     if block is None:
         return text
+    # Only the exact reviewed shape is stripped; any other setting in the block stays and shows as drift.
+    body = [re.sub(r"\s+#.*$", "", line).strip() for line in lines[block[0] + 1:block[1]]]
+    if [line for line in body if line and not line.startswith("#")] != ["driver_opts:", f"com.docker.network.bridge.name: {egress['bridge']}"]:
+        return text
     name = lines[block[0]].strip().rstrip(":")
     lines[block[0]:block[1]] = []
     header = [i for i, line in enumerate(lines) if re.fullmatch(rf"  {re.escape(str(egress['service']))}:\s*(#.*)?\n?", line)]
     if len(header) != 1:
         return "".join(lines)
     body_end = next((i for i in range(header[0] + 1, len(lines)) if re.match(r"(?:  [^\s#]|\S)", lines[i])), len(lines))
-    entry = re.compile(rf"\s+-\s+{re.escape(name)}\s*(#.*)?\n?")
-    return "".join(line for i, line in enumerate(lines) if not (header[0] < i < body_end and entry.fullmatch(line)))
+    lists = [i for i in range(header[0] + 1, body_end) if re.fullmatch(r"    networks:\s*(#.*)?\n?", lines[i])]
+    if len(lists) != 1:
+        return "".join(lines)
+    list_end = next((i for i in range(lists[0] + 1, body_end) if re.match(r"(?:    [^\s#]|  [^\s#]|\S)", lines[i])), body_end)
+    entry = re.compile(rf"      -\s+{re.escape(name)}\s*(#.*)?\n?")
+    return "".join(line for i, line in enumerate(lines) if not (lists[0] < i < list_end and entry.fullmatch(line)))
 
 
 def normalised(text: str, fields: dict[str, str], service: str) -> list[str]:
@@ -175,6 +186,9 @@ def compose_drift(staging: str, production: str, staging_fields: dict[str, str],
                   production_egress: Any = None) -> list[str]:
     """Unified diff of the normalised files; empty when they differ only in allowed fields and production's declared egress network."""
     production = strip_declared_egress(production, production_egress)
+    traversal = [line for line in (staging + production).splitlines() if re.search(r"(?:^|[\s/:])\.\.(?:/|\s|$)", line.split(" #", 1)[0])]
+    if traversal:  # a masked path prefix must not hide a walk out of it
+        return ["path traversal is never allowed in compose: " + line.strip() for line in traversal]
     return list(difflib.unified_diff(normalised(staging, staging_fields, service), normalised(production, production_fields, service),
                                      "staging", "production", lineterm=""))
 

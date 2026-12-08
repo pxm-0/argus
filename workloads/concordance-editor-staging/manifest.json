@@ -14,7 +14,10 @@
       "project": "concordance-editor-staging",
       "service": "control-plane",
       "bridge": "argus-ccde-stg",
-      "legacyPaths": []
+      "legacyPaths": [],
+      "sharedData": [
+        "concordance-archive"
+      ]
     },
     "composePath": "/srv/argus/workloads/concordance-editor-staging/source/compose.yml",
     "composeProject": "concordance-editor-staging",

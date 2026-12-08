@@ -25,7 +25,10 @@
           ]
         ],
         "reason": "federated login against the Yog-Sothoth authority (D033)"
-      }
+      },
+      "sharedData": [
+        "concordance-archive"
+      ]
     },
     "composePath": "/srv/argus/workloads/concordance-editor/source/compose.yml",
     "composeProject": "concordance-editor",
