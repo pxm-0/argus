@@ -192,9 +192,16 @@ class ActiveWorkloadEvidenceTests(unittest.TestCase):
             self.assertEqual([], self.run_check(root, offline=False))
             self.build_route_down(root, base)
             self.assertEqual(["w route returns 200"], self.run_check(root, offline=False))
+            self.build_route_down(root, base, probe_path="/")
+            self.assertEqual([], self.run_check(root, offline=False))
+            self.build_route_down(root, base, probe_path="//evil")
+            self.assertEqual(["w route probePath is an absolute path"], self.run_check(root, offline=False))
 
-    def build_route_down(self, root: Path, base: str) -> None:
-        routes = {"w": {"tailnet": {"enabled": True, "url": base + "/down"}}}
+    def build_route_down(self, root: Path, base: str, probe_path: str = "") -> None:
+        tailnet = {"enabled": True, "url": base + "/down"}
+        if probe_path:
+            tailnet = {"enabled": True, "url": base, "probePath": probe_path}
+        routes = {"w": {"tailnet": tailnet}}
         (root / "config" / "routes.json").write_text(json.dumps({"workloadRoutes": routes}), encoding="utf-8")
 
 

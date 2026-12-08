@@ -619,7 +619,13 @@ def check_active_workload_evidence(repo: Path, smoke: Smoke, offline: bool = Tru
         urls = [("health", health["url"], int(health.get("expectedStatus", 200)))]
         tailnet = routes.get(workload_id, {}).get("tailnet", {})
         if tailnet.get("enabled") and tailnet.get("url"):
-            urls.append(("route", tailnet["url"], 200))
+            # probePath: a route whose "/" legitimately 404s (an archive with no release yet) names a path to probe.
+            probe = tailnet.get("probePath", "")
+            if probe and not (isinstance(probe, str) and probe.startswith("/") and not probe.startswith("//")):
+                smoke.fail(f"{workload_id} route probePath is an absolute path")
+                ok = False
+                continue
+            urls.append(("route", str(tailnet["url"]).rstrip("/") + probe if probe else tailnet["url"], 200))
         for label, url, expected in urls:
             try:
                 with urllib.request.urlopen(url, timeout=float(health.get("timeoutSeconds", 3))) as response:
