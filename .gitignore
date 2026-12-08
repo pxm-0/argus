@@ -79,6 +79,12 @@ workloads/concordance-archive-staging/source/*
 !workloads/concordance-archive/source/
 workloads/concordance-archive/source/*
 !workloads/concordance-archive/source/compose.yml
+!workloads/concordance-editor-staging/source/
+workloads/concordance-editor-staging/source/*
+!workloads/concordance-editor-staging/source/compose.yml
+!workloads/concordance-editor/source/
+workloads/concordance-editor/source/*
+!workloads/concordance-editor/source/compose.yml
 
 # Secrets and env
 .env

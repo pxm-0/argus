@@ -93,6 +93,14 @@
                 }
               }
             },
+            "sharedData": {
+              "description": "Production ids of registered promotion pairs whose data dir this workload binds; argus promote masks only these partners' data dirs by stage.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              }
+            },
             "legacyPaths": {
               "type": "array",
               "items": {

@@ -126,9 +126,9 @@
     },
     "concordance-editor": {
       "tailnet": {
-        "enabled": false,
-        "mode": "blocked",
-        "url": ""
+        "enabled": true,
+        "mode": "tailscale-serve",
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8458"
       },
       "cloudflare": {
         "enabled": false,
@@ -142,6 +142,19 @@
         "enabled": true,
         "mode": "tailscale-serve",
         "url": "https://oreochiserver.tail0a3a58.ts.net:8455"
+      },
+      "cloudflare": {
+        "enabled": false,
+        "hostname": "",
+        "mode": "disabled",
+        "requiresAuth": true
+      }
+    },
+    "concordance-editor-staging": {
+      "tailnet": {
+        "enabled": true,
+        "mode": "tailscale-serve",
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8457"
       },
       "cloudflare": {
         "enabled": false,

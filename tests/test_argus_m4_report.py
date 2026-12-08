@@ -14,7 +14,7 @@ class M4ReportTest(unittest.TestCase):
         report = classification_report(workloads, legacy, placements)
         self.assertTrue(report["complete"])
         self.assertEqual(
-            ["career-ops-production", "career-ops-staging", "concordance-archive", "concordance-archive-staging", "concordance-editor", "hastur", "kadath", "kadath-staging", "nodens-production", "nodens-staging"],
+            ["career-ops-production", "career-ops-staging", "concordance-archive", "concordance-archive-staging", "concordance-editor", "concordance-editor-staging", "hastur", "kadath", "kadath-staging", "nodens-production", "nodens-staging"],
             report["supersededLegacyClassification"],
         )
         self.assertNotIn("hello-nginx", {item["id"] for item in workloads})

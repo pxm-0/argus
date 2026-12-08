@@ -25,6 +25,7 @@ or branch in them is not current guidance unless a current document repeats it.
 - [`DEV_SANDBOX_THREAT_MODEL.md`](DEV_SANDBOX_THREAT_MODEL.md) — threat model and rollback for D029 dev runs.
 - [`CONCORDANCE_PUBLIC_ROUTE.md`](CONCORDANCE_PUBLIC_ROUTE.md) — D032 Concordance archive public route: threat model, stages and rollback.
 - [`CONCORDANCE_EDITOR_EGRESS.md`](CONCORDANCE_EDITOR_EGRESS.md) — D033 Concordance editor login egress: threat model and rollback.
+- [`CONCORDANCE_EDITOR.md`](CONCORDANCE_EDITOR.md) — Concordance editor staging and prod workloads: shape, host setup, first release.
 - [`TRUST_SPLITS.md`](TRUST_SPLITS.md) — D030 sandbox, staging and prod splits: threat model, phases and rollback.
 - [`SERVER_SIM.md`](SERVER_SIM.md) — the `oreochiserver-sim` rehearsal machine for Argus's own installers.
 - [`ARGUS_ISSUE_REMEDIATION_PLAN.md`](ARGUS_ISSUE_REMEDIATION_PLAN.md) — approved implementation sequence and critique loop.

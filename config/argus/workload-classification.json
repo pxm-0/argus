@@ -71,9 +71,17 @@
       "stage": "production",
       "trustDomain": "personal-managed",
       "status": "classified",
-      "admission": "denied"
+      "admission": "allowed"
     },
     "concordance-archive-staging": {
+      "realm": "personal",
+      "zone": "sandbox",
+      "stage": "staging",
+      "trustDomain": "personal-sandbox",
+      "status": "classified",
+      "admission": "allowed"
+    },
+    "concordance-editor-staging": {
       "realm": "personal",
       "zone": "sandbox",
       "stage": "staging",

@@ -82,19 +82,77 @@ def rewrite_image(text: str, service: str, image_id: str, comment: str) -> str:
     return "".join(lines)
 
 
-def allowed_fields(repo: Path, item: dict[str, Any], workload_id: str, domain: str) -> dict[str, str]:
-    """Per-workload values that may legitimately differ: project and bridge from the manifest, ingress and data dirs from the trust domain."""
+def manifest_compose(repo: Path, workload_id: str) -> dict[str, Any]:
     try:
         manifest = json.loads((repo / "workloads" / workload_id / "manifest.json").read_text(encoding="utf-8"))
         compose = manifest["runtime"]["compose"]
     except (OSError, KeyError, TypeError, ValueError):
-        compose = {}  # no manifest: only the registry project name is masked, so a bridge difference refuses
+        return {}
+    return compose if isinstance(compose, dict) else {}
+
+
+def data_dir(domain: str, workload_id: str) -> str:
+    return f"/var/lib/argus/{domain.split('-', 1)[-1]}-data/{workload_id}"
+
+
+def allowed_fields(repo: Path, item: dict[str, Any], workload_id: str, domain: str,
+                   registry: dict[str, dict[str, Any]] | None = None) -> dict[str, str]:
+    """Per-workload values that may legitimately differ: project and bridge from the manifest, ingress and data dirs from the trust domain.
+
+    With the registry, each registered promotion pair the manifest names in runtime.compose.sharedData (by
+    production id) has its data dir masked by stage too, so staging may bind that partner's staging data where
+    production binds its production data. Undeclared pairs stay unmasked and show as drift.
+    """
+    compose = manifest_compose(repo, workload_id)  # {} without a manifest: only the registry project name is masked, so a bridge difference refuses
     fields = {"PROJECT": str(compose.get("project") or item.get("runtime", {}).get("composeProject") or workload_id),
               "INGRESS": f"/var/lib/argus/{domain.split('-', 1)[-1]}-ingress/{workload_id}",
-              "DATA": f"/var/lib/argus/{domain.split('-', 1)[-1]}-data/{workload_id}"}
+              "DATA": data_dir(domain, workload_id)}
     if compose.get("bridge"):
         fields["BRIDGE"] = str(compose["bridge"])
+    staging_side = bool(item.get("promotesTo"))
+    shared = compose.get("sharedData")
+    shared = set(shared) if isinstance(shared, list) else set()
+    for pair_id, pair in sorted((registry or {}).items()):
+        target = pair.get("promotesTo")
+        target_item = (registry or {}).get(str(target))
+        if not isinstance(target, str) or target not in shared or target_item is None:
+            continue
+        side_id, side = (pair_id, pair) if staging_side else (target, target_item)
+        fields[f"DATA@{target}"] = data_dir(str(side.get("migration", {}).get("targetTrustDomain", "")), side_id)
     return fields
+
+
+def strip_declared_egress(text: str, egress: Any) -> str:
+    """Production compose without the D033 egress network the manifest declares: its top-level network block
+    and its entry in the declared service's network list. Any other use of that network is left to show as drift."""
+    if not isinstance(egress, dict) or not egress.get("bridge") or not egress.get("service"):
+        return text
+    lines = text.splitlines(keepends=True)
+    top = next((i for i, line in enumerate(lines) if re.fullmatch(r"networks:\s*(#.*)?\n?", line)), None)
+    if top is None:
+        return text
+    end = next((i for i in range(top + 1, len(lines)) if re.match(r"\S", lines[i])), len(lines))
+    starts = [i for i in range(top + 1, end) if re.match(r"  [^\s#][^:]*:", lines[i])] + [end]
+    bridge = re.compile(rf"\s+com\.docker\.network\.bridge\.name:\s*{re.escape(str(egress['bridge']))}\s*(#.*)?\n?")
+    block = next(((a, b) for a, b in zip(starts, starts[1:]) if any(bridge.fullmatch(line) for line in lines[a:b])), None)
+    if block is None:
+        return text
+    # Only the exact reviewed shape is stripped; any other setting in the block stays and shows as drift.
+    body = [re.sub(r"\s+#.*$", "", line).strip() for line in lines[block[0] + 1:block[1]]]
+    if [line for line in body if line and not line.startswith("#")] != ["driver_opts:", f"com.docker.network.bridge.name: {egress['bridge']}"]:
+        return text
+    name = lines[block[0]].strip().rstrip(":")
+    lines[block[0]:block[1]] = []
+    header = [i for i, line in enumerate(lines) if re.fullmatch(rf"  {re.escape(str(egress['service']))}:\s*(#.*)?\n?", line)]
+    if len(header) != 1:
+        return "".join(lines)
+    body_end = next((i for i in range(header[0] + 1, len(lines)) if re.match(r"(?:  [^\s#]|\S)", lines[i])), len(lines))
+    lists = [i for i in range(header[0] + 1, body_end) if re.fullmatch(r"    networks:\s*(#.*)?\n?", lines[i])]
+    if len(lists) != 1:
+        return "".join(lines)
+    list_end = next((i for i in range(lists[0] + 1, body_end) if re.match(r"(?:    [^\s#]|  [^\s#]|\S)", lines[i])), body_end)
+    entry = re.compile(rf"      -\s+{re.escape(name)}\s*(#.*)?\n?")
+    return "".join(line for i, line in enumerate(lines) if not (lists[0] < i < list_end and entry.fullmatch(line)))
 
 
 def normalised(text: str, fields: dict[str, str], service: str) -> list[str]:
@@ -124,8 +182,13 @@ def normalised(text: str, fields: dict[str, str], service: str) -> list[str]:
     return out
 
 
-def compose_drift(staging: str, production: str, staging_fields: dict[str, str], production_fields: dict[str, str], service: str) -> list[str]:
-    """Unified diff of the normalised files; empty when they differ only in allowed fields."""
+def compose_drift(staging: str, production: str, staging_fields: dict[str, str], production_fields: dict[str, str], service: str,
+                  production_egress: Any = None) -> list[str]:
+    """Unified diff of the normalised files; empty when they differ only in allowed fields and production's declared egress network."""
+    production = strip_declared_egress(production, production_egress)
+    traversal = [line for line in (staging + production).splitlines() if re.search(r"(?:^|[\s/:])\.\.(?:/|\s|$)", line.split(" #", 1)[0])]
+    if traversal:  # a masked path prefix must not hide a walk out of it
+        return ["path traversal is never allowed in compose: " + line.strip() for line in traversal]
     return list(difflib.unified_diff(normalised(staging, staging_fields, service), normalised(production, production_fields, service),
                                      "staging", "production", lineterm=""))
 
@@ -140,7 +203,8 @@ def load_registry(repo: Path) -> dict[str, dict[str, Any]]:
 
 
 def workload_context(repo: Path, workload_id: str) -> dict[str, Any]:
-    item = load_registry(repo).get(workload_id)
+    registry = load_registry(repo)
+    item = registry.get(workload_id)
     if item is None:
         raise ReleaseError("workload-not-found", "The requested workload is not in the canonical registry.", "Run argus workload list and retry with an exact workload ID.", EXIT_REFUSAL)
     domain = str(item.get("migration", {}).get("targetTrustDomain", ""))
@@ -150,7 +214,8 @@ def workload_context(repo: Path, workload_id: str) -> dict[str, Any]:
         raise ReleaseError("workload-not-releasable", "The workload has no trust domain, service, or reviewed compose.yml.",
                            "Onboard the workload before pinning images.")
     return {"item": item, "domain": domain, "service": service, "compose": compose,
-            "fields": allowed_fields(repo, item, workload_id, domain)}
+            "fields": allowed_fields(repo, item, workload_id, domain, registry),
+            "egress": manifest_compose(repo, workload_id).get("egress")}
 
 
 def ssh_target() -> tuple[str, str]:
@@ -350,9 +415,10 @@ def promote(repo: Path, runner: Runner, staging_id: str, production_id: str | No
     if not IMAGE_ID.fullmatch(image_id) or not ref:
         raise ReleaseError("promote-staging-unpinned", "Staging has no imported pin with a recorded image reference.",
                            "Run argus release pin for staging first.")
-    drift = compose_drift(staging_text, production_text, staging["fields"], production["fields"], staging["service"])
+    drift = compose_drift(staging_text, production_text, staging["fields"], production["fields"], staging["service"], production["egress"])
     if drift:
-        raise ReleaseError("promote-compose-differs", "Staging and production compose differ beyond project name, ingress path, data path, bridge name, secret refs and the image pin:\n"
+        raise ReleaseError("promote-compose-differs", "Staging and production compose differ beyond project name, ingress path, data paths, bridge name, "
+                           "declared egress network, secret refs and the image pin:\n"
                            + "\n".join(drift[:12]), "Align the two compose files in a reviewed PR first.")
     if not skip_evidence and not deploy_evidence(repo, runner, staging_id, image_id):
         raise ReleaseError("promote-staging-not-deployed", "No succeeded staging deploy of this image ID was found.",
