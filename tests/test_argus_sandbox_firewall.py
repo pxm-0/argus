@@ -433,6 +433,7 @@ class SandboxFirewallTests(unittest.TestCase):
             "configuredProjects": {"alpha": "alpha"},
             "absentProjects": {},
             "typedBridges": {},
+            "typedEgress": {},
             "networks": [
                 {"project": "alpha", "network": "default", "networkId": "a" * 64, "interface": "br-aaaaaaaaaaaa"}
             ],
@@ -503,6 +504,126 @@ class SandboxFirewallTests(unittest.TestCase):
             link.symlink_to(executable)
             linked_help = subprocess.run([str(link), "--help"], text=True, capture_output=True, check=False)
             self.assertEqual(0, linked_help.returncode, linked_help.stderr)
+
+
+# D033: the editor's control plane on its own egress bridge, the database on the sealed one.
+EDITOR = {
+    "project": "concordance-editor",
+    "bridge": "argus-ccde-prd",
+    "egress": {"bridge": "argus-ccde-idp", "service": "control-plane", "reason": "federated login (D033)"},
+}
+EDITOR_LOGIN = ("concordance-editor", "identity-egress", "f", "argus-ccde-idp", "control-plane", "172.23.0.2", 107)
+EDITOR_DB = ("concordance-editor", "private", "9", "argus-ccde-prd", "postgres", "172.24.0.2", 108)
+EDITOR_RULES = [
+    'iifname "argus-ccde-idp" oifname "argus-ccde-idp" accept;',
+    'iifname "argus-ccde-idp" oifname "tap0" ip daddr 10.0.2.3 udp dport 53 ct state new,established accept;',
+    'iifname "argus-ccde-idp" oifname "tap0" ip daddr 10.0.2.3 tcp dport 53 ct state new,established accept;',
+    'iifname "argus-ccde-idp" oifname "tap0" tcp dport 443 ct state new,established accept;',
+    'iifname "tap0" oifname "argus-ccde-idp" ct state established,related accept;',
+    'iifname "argus-ccde-idp" oifname "tap0" masquerade;',
+    'iifname "argus-ccde-prd" oifname "argus-ccde-prd" accept;',
+]
+REAL_TYPED_PROJECTS = module.typed_projects
+
+
+def typed_with_editor(root: Path, domain: str) -> dict:
+    result = REAL_TYPED_PROJECTS(root, domain)
+    return {**result, "concordance-editor": EDITOR} if domain == "personal-managed" else result
+
+
+@mock.patch.object(module, "rootless_child_pid", return_value=123)
+@mock.patch.object(module, "typed_projects", side_effect=typed_with_editor)
+class TypedEgressTests(unittest.TestCase):
+    NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
+
+    def plan(self, projects: list[tuple]) -> dict:
+        return module.build_plan(ROOT, "personal-managed", RuntimeRunner(projects), now=self.NOW)
+
+    def test_declared_egress_renders_only_on_its_own_bridge(self, _typed: mock.Mock, _child: mock.Mock) -> None:
+        absent = self.plan([*SANDBOX, PRODUCTION])
+        running = self.plan([*SANDBOX, PRODUCTION, EDITOR_LOGIN, EDITOR_DB])
+        self.assertEqual(absent["rendered"], running["rendered"])
+        self.assertEqual(absent["planDigest"], running["planDigest"])
+        lines = [line.strip() for line in running["rendered"].splitlines()]
+        editor = [line for line in lines if "argus-ccde" in line]
+        self.assertEqual(sorted(EDITOR_RULES), sorted(editor))
+        # The sealed bridge never reaches the uplink or the egress bridge.
+        self.assertFalse([line for line in editor if '"argus-ccde-prd"' in line and "tap0" in line])
+        self.assertFalse([line for line in editor if "argus-ccde-prd" in line and "argus-ccde-idp" in line])
+        self.assertEqual(
+            {"interface": "argus-ccde-idp", "resolver": "10.0.2.3", "allow": (("tcp", 443),), "reason": "federated login (D033)"},
+            running["egress"]["concordance-editor"],
+        )
+        # Everything else renders exactly as before.
+        others = "".join(line + "\n" for line in running["rendered"].splitlines() if "argus-ccde" not in line)
+        self.assertEqual(with_prod_rules(INSTALLED_POLICY), others)
+
+    def test_another_service_on_the_egress_bridge_is_refused(self, _typed: mock.Mock, _child: mock.Mock) -> None:
+        intruder = ("concordance-editor", "identity-egress", "f", "argus-ccde-idp", "postgres", "172.23.0.3", 109)
+        with self.assertRaisesRegex(module.FirewallOperationError, "only the declared service"):
+            self.plan([*SANDBOX, PRODUCTION, intruder])
+
+    def test_an_undeclared_bridge_is_refused(self, _typed: mock.Mock, _child: mock.Mock) -> None:
+        extra = ("concordance-editor", "other", "8", "argus-ccde-xtr", "control-plane", "172.25.0.2", 110)
+        with self.assertRaisesRegex(module.FirewallOperationError, "does not match its declaration"):
+            self.plan([*SANDBOX, PRODUCTION, extra])
+
+
+class TypedEgressDeclarationTests(unittest.TestCase):
+    DECLARATION = {
+        "bridge": "argus-ccde-idp",
+        "service": "control-plane",
+        "allow": [["tcp", 443]],
+        "reason": "federated login (D033)",
+    }
+
+    def check(self, workload: str = "concordance-editor", domain: str = "personal-managed", **changes: object) -> dict:
+        return module._typed_egress(workload, domain, "argus-ccde-prd", {**self.DECLARATION, **changes})
+
+    def test_the_d033_declaration_is_accepted(self) -> None:
+        self.assertEqual(
+            {"bridge": "argus-ccde-idp", "service": "control-plane", "reason": "federated login (D033)"}, self.check()
+        )
+
+    def test_the_checked_in_editor_declaration_is_valid(self) -> None:
+        manifest = json.loads((ROOT / "workloads" / "concordance-editor" / "manifest.json").read_text())
+        compose = manifest["runtime"]["compose"]
+        result = module._typed_egress("concordance-editor", "personal-managed", compose["bridge"], compose["egress"])
+        self.assertEqual("control-plane", result["service"])
+        self.assertNotEqual(compose["bridge"], result["bridge"])
+
+    def test_refusals(self) -> None:
+        cases = {
+            "not authorized by a decision": {"workload": "nodens-production"},
+            "only in the prod cell": {"domain": "personal-sandbox"},
+            "own stable bridge": {"bridge": "argus-ccde-prd"},
+            "allows only HTTPS": {"allow": [["tcp", 443], ["tcp", 80]]},
+            "needs a service": {"service": ""},
+        }
+        for message, change in cases.items():
+            with self.subTest(message):
+                with self.assertRaisesRegex(module.FirewallOperationError, message):
+                    self.check(**change)
+        for allow in ([["udp", 443]], [["tcp", 8443]], [], "tcp/443"):
+            with self.subTest(allow=allow):
+                with self.assertRaisesRegex(module.FirewallOperationError, "allows only HTTPS"):
+                    self.check(allow=allow)
+        with self.assertRaisesRegex(module.FirewallOperationError, "reviewed contract"):
+            module._typed_egress("concordance-editor", "personal-managed", "argus-ccde-prd", {**self.DECLARATION, "port": 80})
+        with self.assertRaisesRegex(module.FirewallOperationError, "own stable bridge"):
+            self.check(bridge="br-anything")
+
+    def test_renderer_refuses_a_shared_or_uplink_bridge(self) -> None:
+        policy = {"resolver": "10.0.2.3", "allow": (("tcp", 443),), "reason": "login"}
+        for interface in ("argus-ndns-prd", "tap0"):
+            with self.subTest(interface=interface):
+                with self.assertRaises(module.FirewallPolicyError):
+                    module.render_firewall(
+                        "personal-managed",
+                        [],
+                        typed_bridges={"nodens-production": "argus-ndns-prd"},
+                        typed_egress={"concordance-editor": {"interface": interface, **policy}},
+                    )
 
 
 if __name__ == "__main__":

@@ -273,9 +273,46 @@ class AgentService:
             health = self.domain_health(workload_id)
         return health
 
+    def require_egress_membership(self, workload_id: str) -> None:
+        """D033: only the declared service may join a typed workload's egress bridge.
+
+        Checked on the resolved Compose config before every `up`, so a stopped or
+        later-started sibling cannot reach the bridge the firewall opens to HTTPS.
+        """
+        compose = (load_manifest(workload_id).get("runtime") or {}).get("compose")
+        egress = compose.get("egress") if isinstance(compose, dict) else None
+        if egress is None:
+            return
+        if not isinstance(egress, dict) or not egress.get("bridge") or not egress.get("service"):
+            raise PermissionError("egress declaration is malformed")
+        result = self.run_compose(workload_id, "config", "--format", "json", timeout=15)
+        if result.returncode != 0:
+            raise PermissionError("Compose configuration is unavailable for the egress check")
+        config = json.loads(result.stdout)
+        networks = config.get("networks") or {}
+        services = config.get("services") or {}
+        if not isinstance(networks, dict) or not isinstance(services, dict):
+            raise PermissionError("Compose configuration is malformed")
+        egress_networks = {
+            name for name, network in networks.items()
+            if isinstance(network, dict)
+            and (network.get("driver_opts") or {}).get("com.docker.network.bridge.name") == egress["bridge"]
+        }
+        for name, definition in services.items():
+            if not isinstance(definition, dict):
+                raise PermissionError("Compose configuration is malformed")
+            # A shared network namespace would inherit the egress bridge without joining it.
+            if str(definition.get("network_mode") or "").startswith(("service:", "container:")):
+                raise PermissionError("shared network namespaces are refused for a workload with egress")
+            joined = set(definition.get("networks") or {})
+            if joined & egress_networks and name != egress["service"]:
+                raise PermissionError("only the declared service may join the egress bridge")
+
     def execute_typed(self, operation_type: str, workload_id: str, parameters: dict[str, Any]) -> dict[str, Any]:
         if operation_type in {"workload.start", "workload.stop", "workload.deploy"}:
             arguments = ["up", "-d"] if operation_type != "workload.stop" else ["stop"]
+            if operation_type != "workload.stop":
+                self.require_egress_membership(workload_id)
             if operation_type == "workload.deploy":
                 configured = self.run_compose(workload_id, "config", "--images", timeout=15)
                 if configured.returncode != 0 or parameters["targetRevision"] not in configured.stdout.splitlines():

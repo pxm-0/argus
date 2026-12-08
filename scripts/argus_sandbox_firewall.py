@@ -38,6 +38,12 @@ BUILTIN_NETWORKS = {"bridge", "host", "none"}
 MAX_CONFIG_BYTES = 65536
 MAX_RUNTIME_OUTPUT_BYTES = 1048576
 MAX_PROJECTS = 64
+# D033: typed-deploy workloads allowed an egress bridge, each by the decision that
+# authorized it. Anything else declaring egress is refused.
+TYPED_EGRESS_DECISIONS = {"concordance-editor": "D033"}
+TYPED_EGRESS_ALLOW = (("tcp", 443),)
+# The RootlessKit slirp4netns resolver every cell sees (as hastur's cutover spec).
+TYPED_EGRESS_RESOLVER = "10.0.2.3"
 
 
 class FirewallOperationError(RuntimeError):
@@ -189,10 +195,45 @@ def typed_projects(root: Path, domain: str) -> dict[str, dict[str, str]]:
             raise FirewallOperationError("typed-deploy workload project identity is invalid")
         if not isinstance(bridge, str) or not bridge.startswith("argus-") or not INTERFACE.fullmatch(bridge):
             raise FirewallOperationError("typed-deploy workload lacks a stable bridge declaration")
-        if any(item["project"] == project or item["bridge"] == bridge for item in result.values()):
+        if any(item["project"] == project or bridge in _typed_interfaces(item) for item in result.values()):
             raise FirewallOperationError("typed-deploy workload identity is duplicated")
-        result[str(workload_id)] = {"project": project, "bridge": bridge}
+        entry: dict[str, Any] = {"project": project, "bridge": bridge}
+        if "egress" in compose:
+            entry["egress"] = _typed_egress(str(workload_id), domain, bridge, compose["egress"])
+            if any(entry["egress"]["bridge"] in _typed_interfaces(item) for item in result.values()):
+                raise FirewallOperationError("typed-deploy workload identity is duplicated")
+        result[str(workload_id)] = entry
     return dict(sorted(result.items()))
+
+
+def _typed_interfaces(entry: dict[str, Any]) -> set[str]:
+    return {entry["bridge"], *([entry["egress"]["bridge"]] if "egress" in entry else [])}
+
+
+def _typed_egress(workload_id: str, domain: str, bridge: str, declaration: Any) -> dict[str, str]:
+    """Validate a D033 egress declaration: decision-named, prod cell, own bridge, one service, HTTPS only."""
+    if workload_id not in TYPED_EGRESS_DECISIONS:
+        raise FirewallOperationError("typed-deploy egress is not authorized by a decision")
+    if argus_domains.role(domain) != "prod":
+        raise FirewallOperationError("typed-deploy egress is allowed only in the prod cell")
+    if not isinstance(declaration, dict) or set(declaration) != {"bridge", "service", "allow", "reason"}:
+        raise FirewallOperationError("typed-deploy egress declaration does not match the reviewed contract")
+    egress_bridge = declaration["bridge"]
+    if (
+        not isinstance(egress_bridge, str)
+        or not egress_bridge.startswith("argus-")
+        or not INTERFACE.fullmatch(egress_bridge)
+        or egress_bridge == bridge
+    ):
+        raise FirewallOperationError("typed-deploy egress needs its own stable bridge")
+    service = declaration["service"]
+    reason = declaration["reason"]
+    if not isinstance(service, str) or not service or not isinstance(reason, str) or not reason.strip():
+        raise FirewallOperationError("typed-deploy egress needs a service and a reason")
+    allow = declaration["allow"]
+    if not isinstance(allow, list) or [tuple(item) if isinstance(item, list) else item for item in allow] != list(TYPED_EGRESS_ALLOW):
+        raise FirewallOperationError("typed-deploy egress allows only HTTPS")
+    return {"bridge": egress_bridge, "service": service, "reason": reason}
 
 
 def rootless_child_pid(domain: str, runner: Runner) -> int:
@@ -272,6 +313,11 @@ def discover_runtime(root: Path, domain: str, runner: Runner) -> dict[str, Any]:
     expected_projects = configured_projects(root, domain)
     typed = typed_projects(root, domain)
     typed_bridges = {item["project"]: item["bridge"] for item in typed.values()}
+    typed_interfaces = {item["project"]: _typed_interfaces(item) for item in typed.values()}
+    # Egress bridge -> (project, the one service allowed to join it).
+    egress_members = {
+        item["egress"]["bridge"]: (item["project"], item["egress"]["service"]) for item in typed.values() if "egress" in item
+    }
     # A domain may hold only typed-deploy projects (personal-managed: nodens-production).
     # The sandbox cell holds no workloads at all: only dev runs, which never get a network.
     if not expected_projects and not typed_bridges and domain != DEV_DOMAIN:
@@ -326,7 +372,7 @@ def discover_runtime(root: Path, domain: str, runner: Runner) -> dict[str, Any]:
     absent_projects = {key: value for key, value in expected_projects.items() if key not in present_projects}
     configured = set(present_projects.values())
     if any(
-        item["project"] in typed_bridges and item["interface"] != typed_bridges[item["project"]]
+        item["project"] in typed_interfaces and item["interface"] not in typed_interfaces[item["project"]]
         for item in mappings
     ):
         raise FirewallOperationError("typed-deploy bridge does not match its declaration")
@@ -409,6 +455,8 @@ def discover_runtime(root: Path, domain: str, runner: Runner) -> dict[str, Any]:
             if len(matching) != 1:
                 raise FirewallOperationError("container network does not resolve canonically")
             logical_network = matching[0]["network"]
+            if matching[0]["interface"] in egress_members and egress_members[matching[0]["interface"]] != (project, service):
+                raise FirewallOperationError("only the declared service may join a typed-deploy egress bridge")
             address = attachment.get("IPAddress") if isinstance(attachment, dict) else None
             if not isinstance(address, str) or not address:
                 raise FirewallOperationError("container endpoint address is missing")
@@ -435,6 +483,16 @@ def discover_runtime(root: Path, domain: str, runner: Runner) -> dict[str, Any]:
         "configuredProjects": present_projects,
         "absentProjects": absent_projects,
         "typedBridges": dict(sorted(typed_bridges.items())),
+        "typedEgress": {
+            workload: {
+                "interface": item["egress"]["bridge"],
+                "resolver": TYPED_EGRESS_RESOLVER,
+                "allow": TYPED_EGRESS_ALLOW,
+                "reason": item["egress"]["reason"],
+            }
+            for workload, item in typed.items()
+            if "egress" in item
+        },
         "networks": [item for item in mappings if item["project"] in configured],
         "endpoints": [item for item in endpoints if item["project"] in configured],
         "containers": sorted(
@@ -492,9 +550,12 @@ def build_plan(root: Path, domain: str, runner: Runner, *, now: datetime | None 
         observed["networks"],
         typed_bridges=observed["typedBridges"],
         egress=egress,
+        typed_egress=observed["typedEgress"],
         connectivity=connectivity,
         endpoints=observed["endpoints"],
     )
+    # Typed egress joins the digests under the same key; empty, digests are unchanged.
+    egress = {**egress, **observed["typedEgress"]}
     canonical = {
         "schemaVersion": 1,
         "domain": domain,

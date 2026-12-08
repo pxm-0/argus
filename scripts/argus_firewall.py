@@ -221,6 +221,7 @@ def render_firewall(
     *,
     typed_bridges: dict[str, str] | None = None,
     egress: dict[str, dict[str, Any]] | None = None,
+    typed_egress: dict[str, dict[str, Any]] | None = None,
     connectivity: list[dict[str, Any]] | None = None,
     endpoints: Any | None = None,
     uplink: str = "tap0",
@@ -284,6 +285,7 @@ def render_firewall(
     egress_policies = egress or {}
     if not isinstance(egress_policies, dict):
         raise FirewallPolicyError("egress policies must be an object")
+    egress_interfaces: list[tuple[str, dict[str, Any]]] = []
     egress_projects: set[str] = set()
     for workload in sorted(egress_policies):
         policy = egress_policies[workload]
@@ -298,7 +300,31 @@ def render_firewall(
         project_networks = by_project.get(project, [])
         if len(project_networks) != 1:
             raise FirewallPolicyError("egress project must resolve to exactly one network")
-        interface = project_networks[0]["interface"]
+        egress_interfaces.append((project_networks[0]["interface"], policy))
+    # D033: a typed-deploy workload's dedicated egress bridge, rendered whether
+    # or not it runs. It gets its own-traffic rule and no rule to any other bridge.
+    typed_policies = typed_egress or {}
+    if not isinstance(typed_policies, dict):
+        raise FirewallPolicyError("typed egress policies must be an object")
+    known_interfaces = {name for names in intra.values() for name in names}
+    for workload in sorted(typed_policies):
+        policy = typed_policies[workload]
+        if not isinstance(workload, str) or not isinstance(policy, dict):
+            raise FirewallPolicyError("typed egress policy identity is invalid")
+        if set(policy) != {"interface", "resolver", "allow", "reason"}:
+            raise FirewallPolicyError("typed egress policy fields do not match the reviewed contract")
+        interface = policy["interface"]
+        if not isinstance(interface, str) or not INTERFACE.fullmatch(interface) or interface in known_interfaces | {uplink}:
+            raise FirewallPolicyError("typed egress bridge is invalid or duplicated")
+        allow = policy["allow"]
+        if not isinstance(allow, (list, tuple)) or [
+            tuple(item) if isinstance(item, (list, tuple)) else item for item in allow
+        ] != [("tcp", 443)]:
+            raise FirewallPolicyError("typed egress allows only HTTPS (D033)")
+        known_interfaces.add(interface)
+        forward.append(f'    iifname "{interface}" oifname "{interface}" accept;\n')
+        egress_interfaces.append((interface, policy))
+    for interface, policy in egress_interfaces:
         resolver = _private_ipv4(policy["resolver"], "egress resolver")
         if not isinstance(policy["reason"], str) or not policy["reason"].strip():
             raise FirewallPolicyError("egress reason is required")
@@ -330,11 +356,9 @@ def render_firewall(
             f'    iifname "{uplink}" oifname "{interface}" ct state established,related accept;\n'
         )
     nat = f"destroy table inet argus_{table}_nat\n"
-    if egress_policies:
+    if egress_interfaces:
         masquerade = "".join(
-            f'    iifname "{by_project[_name(egress_policies[name]["project"], "egress project")][0]["interface"]}" '
-            f'oifname "{uplink}" masquerade;\n'
-            for name in sorted(egress_policies)
+            f'    iifname "{interface}" oifname "{uplink}" masquerade;\n' for interface, _policy in egress_interfaces
         )
         nat += (
             f"table inet argus_{table}_nat {{\n"
