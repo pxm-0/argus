@@ -13,7 +13,7 @@ name: concordance-archive
 
 services:
   archive:
-    image: sha256:3f73fc50f9b4c92fbdbcf5311fc16f18068816e94adf971a9271595828dba15a  # ghcr.io/pxm-0/concordance-archive@sha256:3f73fc50f9b4c92fbdbcf5311fc16f18068816e94adf971a9271595828dba15a
+    image: sha256:bc6dc231b2fb230c104a2185c75a3d10fe3dd7dc889489bb242ad66132883502  # ghcr.io/pxm-0/concordance-archive@sha256:bc6dc231b2fb230c104a2185c75a3d10fe3dd7dc889489bb242ad66132883502
     restart: unless-stopped
     init: true
     read_only: true
