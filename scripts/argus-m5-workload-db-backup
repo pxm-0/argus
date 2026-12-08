@@ -33,6 +33,16 @@ SPECS = {
         "service": "postgres",
     },
 }
+# Workloads whose databases live in the host's own PostgreSQL cluster, not a
+# sandbox container: part name -> database. yog-sothoth is still quarantined
+# (#345); this only reads its data out, it does not admit the runtime (#58).
+HOST_POSTGRES_SPECS = {
+    "yog-sothoth": {
+        "identity": "yogsoth_identity",
+        "project-a": "yogsoth_project_a",
+        "project-b": "yogsoth_project_b",
+    },
+}
 RETAINED_COPIES = 14
 DUMP_TIMEOUT_SECONDS = 900
 REPAIR_TIMEOUT_SECONDS = 180
@@ -618,9 +628,14 @@ def ensure_root_directory(path: Path) -> None:
     os.chmod(path, 0o700)
 
 
-def prune(directory: Path, keep: int) -> list[str]:
+def prune(directory: Path, keep: int, prefix: str | None = None) -> list[str]:
     dumps = sorted(
-        (item for item in directory.iterdir() if item.suffix == ".dump"),
+        (
+            item
+            for item in directory.iterdir()
+            if item.suffix == ".dump"
+            and (prefix is None or is_stamped_dump(item.name, prefix))
+        ),
         reverse=True,
     )
     removed = []
@@ -628,6 +643,84 @@ def prune(directory: Path, keep: int) -> list[str]:
         stale.unlink()
         removed.append(stale.name)
     return removed
+
+
+def is_stamped_dump(name: str, prefix: str) -> bool:
+    """True for exactly <prefix>-<stamp>.dump, so one part never prunes another's copies."""
+    return re.fullmatch(re.escape(prefix) + r"-\d{8}T\d{6}Z\.dump", name) is not None
+
+
+def host_postgres(*arguments: str) -> list[str]:
+    return ["runuser", "-u", "postgres", "--", *arguments]
+
+
+def wait_for_host_postgres() -> None:
+    """After a boot the Persistent timer can fire before the host cluster accepts connections."""
+    deadline = time.monotonic() + CONTAINER_WAIT_SECONDS
+    while subprocess.run(host_postgres("pg_isready", "-q"), check=False, timeout=30).returncode != 0:
+        if time.monotonic() >= deadline:
+            raise BackupError("host PostgreSQL did not become ready")
+        time.sleep(CONTAINER_POLL_SECONDS)
+
+
+def dump_host_database(database: str, artifact: Path) -> None:
+    """pg_dump as the host postgres superuser into a root-only partial, verified before it counts."""
+    partial = artifact.with_name(f".{artifact.name}.partial")
+    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            subprocess.run(
+                host_postgres("pg_dump", "-Fc", "-d", database),
+                check=True, stdout=handle, timeout=DUMP_TIMEOUT_SECONDS,
+            )
+        subprocess.run(
+            ["pg_restore", "--list", str(partial)],
+            check=True, stdout=subprocess.DEVNULL, timeout=DUMP_TIMEOUT_SECONDS,
+        )
+        if partial.stat().st_size == 0:
+            raise BackupError(f"dump of {database} verified but empty")
+        os.replace(partial, artifact)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def backup_host(workload: str, recipient_file: Path | None = None) -> dict:
+    if os.geteuid() != 0:
+        raise BackupError("run with sudo")
+    directory = BACKUP_ROOT / workload
+    ensure_root_directory(BACKUP_ROOT)
+    ensure_root_directory(directory)
+    wait_for_host_postgres()
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    parts = {}
+    # Dump every part before publishing any, so one bad database fails the night as a whole.
+    for part, database in HOST_POSTGRES_SPECS[workload].items():
+        artifact = directory / f"{workload}-{part}-{stamp}.dump"
+        dump_host_database(database, artifact)
+        parts[part] = artifact
+    results = {}
+    for part, artifact in parts.items():
+        prefix = f"{workload}-{part}"
+        results[part] = {
+            "database": HOST_POSTGRES_SPECS[workload][part],
+            "artifactPath": str(artifact),
+            "artifactBytes": artifact.stat().st_size,
+            "encryptedCopy": (
+                publish_encrypted(artifact, recipient_file, PULL_DIR, prefix, RETAINED_COPIES)
+                if recipient_file else None
+            ),
+            "prunedCopies": prune(directory, RETAINED_COPIES, prefix),
+        }
+    return {
+        "schemaVersion": 1,
+        "workloadId": workload,
+        "source": "host-postgres",
+        "parts": results,
+        "verified": True,
+        "retainedCopies": RETAINED_COPIES,
+        "completedAt": stamp,
+    }
 
 
 def backup(workload: str, recipient_file: Path | None = None) -> dict:
@@ -721,7 +814,7 @@ def backup(workload: str, recipient_file: Path | None = None) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--workload", required=True, choices=sorted(SPECS))
+    parser.add_argument("--workload", required=True, choices=sorted({**SPECS, **HOST_POSTGRES_SPECS}))
     parser.add_argument(
         "--action",
         choices=("backup", "check-ownership", "repair-ownership"),
@@ -739,7 +832,13 @@ def main() -> int:
     arguments = parser.parse_args()
     if os.geteuid() != 0:
         raise BackupError("run with sudo")
+    if arguments.workload in HOST_POSTGRES_SPECS and arguments.action != "backup":
+        raise BackupError("ownership actions apply only to sandboxed database volumes")
     with acquire_workload_lock(arguments.workload):
+        if arguments.workload in HOST_POSTGRES_SPECS:
+            result = backup_host(arguments.workload, arguments.age_recipient_file)
+            print(json.dumps(result, sort_keys=True))
+            return 0
         if arguments.action == "check-ownership":
             result = ownership_status(arguments.workload)
             print(json.dumps(result, sort_keys=True))
