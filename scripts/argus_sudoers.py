@@ -45,6 +45,8 @@ TAILSCALE_SERVE = (
     "serve --bg --https=8454 unix:/var/lib/argus/managed-ingress/career-ops-production/upstream.sock",
     "serve --bg --https=8455 unix:/var/lib/argus/sandbox-ingress/concordance-archive-staging/upstream.sock",
     "serve --bg --https=8456 unix:/var/lib/argus/managed-ingress/concordance-archive/upstream.sock",
+    "serve --bg --https=8457 unix:/var/lib/argus/sandbox-ingress/concordance-editor-staging/upstream.sock",
+    "serve --bg --https=8458 unix:/var/lib/argus/managed-ingress/concordance-editor/upstream.sock",
     "serve --bg --https=8460 unix:/var/lib/argus/sandbox-ingress/dev-1/upstream.sock",
     "serve --bg --https=8461 unix:/var/lib/argus/sandbox-ingress/dev-2/upstream.sock",
 )

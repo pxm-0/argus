@@ -117,8 +117,9 @@ class DriftTests(unittest.TestCase):
                 texts = [(ROOT / "workloads" / i / "source" / "compose.yml").read_text() for i in (staging_id, production_id)]
                 domains = [str(registry[i].get("migration", {}).get("targetTrustDomain", "")) for i in (staging_id, production_id)]
                 service = item["runtime"]["service"]
-                self.assertEqual([], release.compose_drift(texts[0], texts[1], release.allowed_fields(ROOT, registry[staging_id], staging_id, domains[0]),
-                                                           release.allowed_fields(ROOT, registry[production_id], production_id, domains[1]), service))
+                self.assertEqual([], release.compose_drift(texts[0], texts[1], release.allowed_fields(ROOT, registry[staging_id], staging_id, domains[0], registry),
+                                                           release.allowed_fields(ROOT, registry[production_id], production_id, domains[1], registry), service,
+                                                           release.manifest_compose(ROOT, production_id).get("egress")))
                 for text in texts:
                     self.assertRegex(release.read_pin(text, service)[0], r"^sha256:([0-9a-f]{64}|PENDING[A-Za-z0-9-]*)$")
 
@@ -126,6 +127,7 @@ class DriftTests(unittest.TestCase):
         self.assertEqual("nodens-production", release.load_registry(ROOT)["nodens-staging"]["promotesTo"])
         self.assertEqual("career-ops-production", release.load_registry(ROOT)["career-ops-staging"]["promotesTo"])
         self.assertEqual("concordance-archive", release.load_registry(ROOT)["concordance-archive-staging"]["promotesTo"])
+        self.assertEqual("concordance-editor", release.load_registry(ROOT)["concordance-editor-staging"]["promotesTo"])
 
     def test_data_dir_may_differ_by_trust_domain_but_no_other_host_path(self) -> None:
         mount = "    volumes:\n      - type: bind\n        source: {}\n        target: /data\n"
@@ -133,6 +135,60 @@ class DriftTests(unittest.TestCase):
         production = compose("nodens-production", NEW_ID)
         self.assertEqual([], drift(staging, production + mount.format("/var/lib/argus/managed-data/nodens-production")))
         self.assertTrue(drift(staging, production + mount.format("/home/oreo/career-ops-data")))
+
+    def test_promotion_partner_data_dir_may_differ_by_stage(self) -> None:
+        registry = {"nodens-staging": workload("nodens-staging", "personal-sandbox", promotesTo="nodens-production"),
+                    "nodens-production": workload("nodens-production"),
+                    "archive-staging": workload("archive-staging", "personal-sandbox", promotesTo="archive"),
+                    "archive": workload("archive"),
+                    "other": workload("other")}
+        staging_fields = release.allowed_fields(NO_REPO, registry["nodens-staging"], "nodens-staging", "personal-sandbox", registry)
+        production_fields = release.allowed_fields(NO_REPO, registry["nodens-production"], "nodens-production", "personal-managed", registry)
+        mount = "    volumes:\n      - type: bind\n        source: {}\n        target: /app/releases\n"
+        staging = compose("nodens-staging", NEW_ID) + mount.format("/var/lib/argus/sandbox-data/archive-staging")
+        production = compose("nodens-production", NEW_ID)
+
+        def differs(path: str) -> list[str]:
+            return release.compose_drift(staging, production + mount.format(path), staging_fields, production_fields, "nodens")
+
+        self.assertEqual([], differs("/var/lib/argus/managed-data/archive"))
+        self.assertTrue(differs("/var/lib/argus/managed-data/other"))
+        self.assertTrue(differs("/var/lib/argus/managed-data/archive-staging"))
+
+
+EGRESS = {"bridge": "argus-ccde-idp", "service": "nodens"}
+WITH_IDENTITY = """  identity:
+    driver_opts:
+      com.docker.network.bridge.name: argus-ccde-idp
+"""
+
+
+def with_egress(text: str, attach: str = "nodens") -> str:
+    """Production compose that also attaches `attach` to a declared identity network."""
+    lines = text.splitlines(keepends=True)
+    header = lines.index(f"  {attach}:\n")
+    lines.insert(header + 1, "    networks:\n      - internal\n      - identity\n")
+    return "".join(lines) + WITH_IDENTITY
+
+
+class DeclaredEgressDriftTests(unittest.TestCase):
+    def differs(self, production: str, egress: object = EGRESS) -> list[str]:
+        staging = compose("nodens-staging", NEW_ID).replace("  nodens:\n", "  nodens:\n    networks:\n      - internal\n", 1)
+        return release.compose_drift(staging, production, fields("nodens-staging"), fields("nodens-production"), "nodens", egress)
+
+    def test_production_may_add_only_the_declared_egress_network(self) -> None:
+        self.assertEqual([], self.differs(with_egress(compose("nodens-production", NEW_ID))))
+
+    def test_egress_without_a_manifest_declaration_is_drift(self) -> None:
+        self.assertTrue(self.differs(with_egress(compose("nodens-production", NEW_ID)), None))
+
+    def test_egress_on_another_service_is_drift(self) -> None:
+        production = with_egress(compose("nodens-production", NEW_ID), "argus-ingress")
+        production = production.replace("  nodens:\n", "  nodens:\n    networks:\n      - internal\n", 1)
+        self.assertTrue(self.differs(production))
+
+    def test_egress_network_with_another_bridge_is_drift(self) -> None:
+        self.assertTrue(self.differs(with_egress(compose("nodens-production", NEW_ID)).replace("argus-ccde-idp", "argus-other")))
 
 
 class RealPairDriftTests(unittest.TestCase):

@@ -474,7 +474,7 @@
     {
       "id": "concordance-editor",
       "name": "Concordance Editor",
-      "description": "Reviewed onboarding candidate; runtime discovery is not adopted or started.",
+      "description": "Concordance private editor: control plane, publisher and in-process renderer on the reviewed typed-deploy path. Production; every mutation stays denied until the first promotion PR.",
       "lifecycle": "discovered",
       "kind": "web-app",
       "paths": {
@@ -488,7 +488,7 @@
         "composePath": "/srv/argus/workloads/concordance-editor/source/compose.yml",
         "legacyComposePaths": [],
         "composeProject": "concordance-editor",
-        "service": ""
+        "service": "control-plane"
       },
       "network": {
         "localUrl": "",
@@ -496,8 +496,8 @@
         "observedBindings": []
       },
       "health": {
-        "enabled": false,
-        "url": "",
+        "enabled": true,
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8458/login",
         "expectedStatus": 200,
         "timeoutSeconds": 3
       },
@@ -512,7 +512,7 @@
         "privacyToggle": false
       },
       "migration": {
-        "status": "planned",
+        "status": "migrated",
         "targetTrustDomain": "personal-managed",
         "originalPath": "",
         "compatibilitySymlink": false,
@@ -521,6 +521,10 @@
         "notes": [
           "Admission and every mutation capability remain denied pending reviewed evidence."
         ]
+      },
+      "access": "tailnet",
+      "urls": {
+        "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8458"
       }
     },
     {
@@ -579,6 +583,63 @@
         "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8455"
       },
       "promotesTo": "concordance-archive"
+    },
+    {
+      "id": "concordance-editor-staging",
+      "name": "Concordance Editor Staging",
+      "description": "Concordance private editor: control plane, publisher and in-process renderer on the reviewed typed-deploy path. Staging, standalone login, no egress.",
+      "lifecycle": "discovered",
+      "kind": "web-app",
+      "paths": {
+        "root": "/srv/argus/workloads/concordance-editor-staging",
+        "source": "/srv/argus/workloads/concordance-editor-staging/source",
+        "manifest": "/srv/argus/workloads/concordance-editor-staging/manifest.json",
+        "legacy": ""
+      },
+      "runtime": {
+        "type": "docker-compose",
+        "composePath": "/srv/argus/workloads/concordance-editor-staging/source/compose.yml",
+        "legacyComposePaths": [],
+        "composeProject": "concordance-editor-staging",
+        "service": "control-plane"
+      },
+      "network": {
+        "localUrl": "",
+        "internalPort": 0,
+        "observedBindings": []
+      },
+      "health": {
+        "enabled": true,
+        "url": "https://oreochiserver.tail0a3a58.ts.net:8457/login",
+        "expectedStatus": 200,
+        "timeoutSeconds": 3
+      },
+      "actions": {
+        "open": false,
+        "health": false,
+        "logs": false,
+        "restart": false,
+        "deploy": false,
+        "accessToggle": false,
+        "sandboxReconcileOnly": false,
+        "privacyToggle": false
+      },
+      "migration": {
+        "status": "migrated",
+        "targetTrustDomain": "personal-sandbox",
+        "originalPath": "",
+        "compatibilitySymlink": false,
+        "bindMountRisks": [],
+        "namedVolumeRisks": [],
+        "notes": [
+          "Admission and every mutation capability remain denied pending reviewed evidence."
+        ]
+      },
+      "access": "tailnet",
+      "urls": {
+        "tailnet": "https://oreochiserver.tail0a3a58.ts.net:8457"
+      },
+      "promotesTo": "concordance-editor"
     }
   ]
 }

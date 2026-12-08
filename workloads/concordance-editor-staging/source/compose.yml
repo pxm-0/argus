@@ -1,0 +1,213 @@
+# Reviewed runtime for the concordance-editor-staging workload in personal-sandbox (stage staging).
+# Images are domain-local IDs printed by scripts/argus-image-import; a
+# workload.deploy targetRevision must equal the control-plane line exactly.
+# Until the first import, the PENDING pins fail closed (no deploy can match).
+# The publisher and runner pins are not moved by `argus release pin`: change
+# them in both editor compose files in one reviewed PR.
+#
+# Concordance editor (D032 private editor, D033 login egress): Postgres, the
+# Next.js control plane (migrates on boot), the publisher and the in-process
+# runner (RENDER_MODE=local; no Docker socket). Standalone login; this cell has no egress (D030).
+# State lives in server-local directories outside git: Postgres data and private
+# build storage under /var/lib/argus/sandbox-data/concordance-editor-staging, and the archive release tree
+# /var/lib/argus/sandbox-data/concordance-archive-staging, which the publisher writes and the
+# archive workload serves read-only (D032 one-way release boundary).
+# Secrets, and the per-stage origins, are server-local files outside git; the
+# images read X_FILE into X before the process starts. No published ports.
+name: concordance-editor-staging
+
+services:
+  postgres:
+    image: sha256:0af65001d05296a2ead57ac4a6412433d8913d1bb5d0c88435a7d1e1ee5cb04b  # postgres:17-trixie (docker.io/library/postgres@sha256:0af65001d05296a2ead57ac4a6412433d8913d1bb5d0c88435a7d1e1ee5cb04b)
+    restart: unless-stopped
+    # Running as postgres skips the entrypoint's chown/gosu, so no capabilities are needed.
+    user: postgres
+    environment:
+      POSTGRES_USER: archive
+      POSTGRES_DB: archive
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      # A subdirectory, so initdb creates it owned by postgres inside the bind.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    secrets:
+      - postgres_password
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-data/concordance-editor-staging/postgres
+        target: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "archive", "-d", "archive"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  control-plane:
+    image: sha256:PENDING-concordance-control-plane-image-id-from-argus-image-import  # ghcr.io/pxm-0/concordance-control-plane
+    # Apply pending migrations, then serve (node directly: no pnpm in a sealed cell).
+    command: ["sh", "-c", "cd /app/packages/db && node node_modules/drizzle-kit/bin.cjs migrate && cd /app/apps/control-plane && exec node node_modules/next/dist/bin/next start"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      AUTH_MODE: standalone
+      APP_ORIGIN_FILE: /run/secrets/app_origin
+      BETTER_AUTH_URL_FILE: /run/secrets/app_origin
+      CONTROL_PLANE_URL_FILE: /run/secrets/app_origin
+      BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
+      # One-time administrator sign-up; empty the file once the admin exists.
+      BOOTSTRAP_TOKEN_FILE: /run/secrets/bootstrap_token
+      DATABASE_URL_FILE: /run/secrets/database_url
+      PRIVATE_STORAGE_ROOT: /storage/private
+    secrets:
+      - app_origin
+      - better_auth_secret
+      - bootstrap_token
+      - database_url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/apps/control-plane/.next/cache:uid=1000,gid=1000
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-data/concordance-editor-staging/storage
+        target: /storage
+        read_only: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+  publisher:
+    image: sha256:PENDING-concordance-publisher-image-id-from-argus-image-import  # ghcr.io/pxm-0/concordance-publisher
+    restart: unless-stopped
+    environment:
+      RUN_PUBLISHER: "true"
+      ARCHIVE_REPOSITORY_ROOT: /app
+      PRIVATE_STORAGE_ROOT: /storage/private
+      PUBLIC_BASE_URL_FILE: /run/secrets/public_base_url
+      ALLOW_DEVELOPMENT_FIXTURE: "false"
+      DATABASE_URL_FILE: /run/secrets/database_url
+    secrets:
+      - database_url
+      - public_base_url
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    init: true
+    # Not read_only: a publish rebuilds the public site in place under /app/apps/public-web (owned by node).
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-data/concordance-archive-staging
+        target: /app/releases
+      - type: bind
+        source: /var/lib/argus/sandbox-data/concordance-editor-staging/storage
+        target: /storage
+        read_only: true
+    networks:
+      - internal
+
+  runner:
+    image: sha256:PENDING-concordance-runner-image-id-from-argus-image-import  # ghcr.io/pxm-0/concordance-runner
+    restart: unless-stopped
+    environment:
+      RUN_RUNNER: "true"
+      RENDER_MODE: local
+      PRIVATE_STORAGE_ROOT: /storage/private
+      DATABASE_URL_FILE: /run/secrets/database_url
+    secrets:
+      - database_url
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      # Render workspaces (source, output, HOME and TMPDIR per build).
+      - /tmp:size=2g
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-data/concordance-editor-staging/storage
+        target: /storage
+    networks:
+      - internal
+
+  argus-ingress:
+    image: sha256:844f60b64e4724a5aa8245e019dace0d3f199f7433ce6c57676cb30a920dbad9  # caddy:2 (docker.io/library/caddy@sha256:844f60b64e4724a5aa8245e019dace0d3f199f7433ce6c57676cb30a920dbad9)
+    command: ["caddy", "run", "--config", "/etc/caddy/ingress.json"]
+    depends_on:
+      control-plane:
+        condition: service_started
+    restart: unless-stopped
+    # Not read_only: Compose refuses inline config content on read-only services.
+    cap_drop:
+      - ALL
+    # the caddy binary carries the cap_net_bind_service file capability; exec fails (EPERM) unless it stays bounded
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    configs:
+      - source: ingress
+        target: /etc/caddy/ingress.json
+    volumes:
+      - type: bind
+        source: /var/lib/argus/sandbox-ingress/concordance-editor-staging
+        target: /run/argus-ingress
+    networks:
+      - internal
+
+networks:
+  internal:
+    internal: true
+    driver_opts:
+      # Stable bridge name, equal to manifest runtime.compose.bridge, so the
+      # domain firewall renders one unchanging rule for it (#354).
+      com.docker.network.bridge.name: argus-ccde-stg
+
+secrets:
+  app_origin:
+    file: /var/lib/argus/sandbox-secrets/concordance-editor-staging/app_origin
+  better_auth_secret:
+    file: /var/lib/argus/sandbox-secrets/concordance-editor-staging/better_auth_secret
+  bootstrap_token:
+    file: /var/lib/argus/sandbox-secrets/concordance-editor-staging/bootstrap_token
+  database_url:
+    file: /var/lib/argus/sandbox-secrets/concordance-editor-staging/database_url
+  postgres_password:
+    file: /var/lib/argus/sandbox-secrets/concordance-editor-staging/postgres_password
+  public_base_url:
+    file: /var/lib/argus/sandbox-secrets/concordance-editor-staging/public_base_url
+
+configs:
+  ingress:
+    content: |
+      {"apps":{"http":{"servers":{"ingress":{"listen":["unix//run/argus-ingress/upstream.sock|0666"],"routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"control-plane:3000"}]}]}]}}}}}
