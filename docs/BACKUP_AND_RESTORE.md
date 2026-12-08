@@ -129,6 +129,33 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now argus-workload-db-backup@kadath.timer
 ```
 
+### Host-cluster databases (yog-sothoth)
+
+yog-sothoth's three databases (`yogsoth_identity`, `yogsoth_project_a`,
+`yogsoth_project_b`) live in the host's own PostgreSQL 18 cluster, not a sandbox
+container, so its entry is in `HOST_POSTGRES_SPECS`. Each database is dumped by
+`runuser -u postgres -- pg_dump -Fc`, verified with `pg_restore --list`, and only
+then encrypted to the pull dir as `yog-sothoth-<part>-<stamp>.dump.age`, newest
+14 per part on both sides. If any part fails to dump or verify, nothing from that
+night is published. The ownership actions do not apply. The runtime itself stays
+quarantined (#345); the backup only reads its data out
+(pxm-0/yog-sothoth#58).
+
+```bash
+sudo systemctl enable --now argus-workload-db-backup@yog-sothoth.timer
+sudo systemctl start argus-workload-db-backup@yog-sothoth.service   # first copy now
+```
+
+Restore drill into scratch databases, never over the live ones (repeat per part):
+
+```bash
+dump=$(sudo sh -c 'ls -1 /var/backups/argus-m5-workload-db/yog-sothoth/yog-sothoth-identity-*.dump | tail -1')
+sudo -u postgres createdb restore_check_identity
+sudo cat "$dump" | sudo -u postgres pg_restore --no-owner --no-acl -d restore_check_identity
+# compare exact row counts per table against yogsoth_identity, then:
+sudo -u postgres dropdb restore_check_identity
+```
+
 Retire any pre-cutover replacement, including user-level units, which do not
 appear in a root `systemctl list-timers` sweep:
 
