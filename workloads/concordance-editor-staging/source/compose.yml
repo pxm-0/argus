@@ -50,7 +50,7 @@ services:
       - internal
 
   control-plane:
-    image: sha256:babdea47430fb8f3ec59c2382e41d164ae96af2ae0c9d58eeedacc31103ce802  # ghcr.io/pxm-0/concordance-control-plane@sha256:babdea47430fb8f3ec59c2382e41d164ae96af2ae0c9d58eeedacc31103ce802
+    image: sha256:36df994de1c71bf02bd119fa44119864ffe2382479011fdbbca52a2b507c9da6  # ghcr.io/pxm-0/concordance-control-plane@sha256:36df994de1c71bf02bd119fa44119864ffe2382479011fdbbca52a2b507c9da6
     # Apply pending migrations, then serve (node directly: no pnpm in a sealed cell).
     command: ["sh", "-c", "cd /app/packages/db && node node_modules/drizzle-kit/bin.cjs migrate && cd /app/apps/control-plane && exec node node_modules/next/dist/bin/next start"]
     restart: unless-stopped
@@ -96,7 +96,7 @@ services:
       - internal
 
   publisher:
-    image: sha256:4139936bfebdcb197eb9175960aeaa6068b4911063fa722060791acb3497f893  # ghcr.io/pxm-0/concordance-publisher@sha256:4139936bfebdcb197eb9175960aeaa6068b4911063fa722060791acb3497f893
+    image: sha256:1c0865516665ed870557353c1a82869995c5b04a2e8c5df3b39f8d30b755ec61  # ghcr.io/pxm-0/concordance-publisher@sha256:1c0865516665ed870557353c1a82869995c5b04a2e8c5df3b39f8d30b755ec61
     restart: unless-stopped
     environment:
       RUN_PUBLISHER: "true"
@@ -131,7 +131,7 @@ services:
       - internal
 
   runner:
-    image: sha256:53c39ba687b76da7ca62bde2dfa4c6abedf98a4ced3da554d0e77096071c3666  # ghcr.io/pxm-0/concordance-runner@sha256:53c39ba687b76da7ca62bde2dfa4c6abedf98a4ced3da554d0e77096071c3666
+    image: sha256:1c483638c76810c609325e8dce3301cba7a4902ba5a3773b7c30b75a433acc75  # ghcr.io/pxm-0/concordance-runner@sha256:1c483638c76810c609325e8dce3301cba7a4902ba5a3773b7c30b75a433acc75
     restart: unless-stopped
     environment:
       RUN_RUNNER: "true"
