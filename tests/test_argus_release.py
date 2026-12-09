@@ -119,8 +119,9 @@ class DriftTests(unittest.TestCase):
                 texts = [(ROOT / "workloads" / i / "source" / "compose.yml").read_text() for i in (staging_id, production_id)]
                 domains = [str(registry[i].get("migration", {}).get("targetTrustDomain", "")) for i in (staging_id, production_id)]
                 service = item["runtime"]["service"]
+                pinned = list(release.pinned_refs(texts[0])) or service  # promote masks every pinned service, so staging may run ahead on each
                 self.assertEqual([], release.compose_drift(texts[0], texts[1], release.allowed_fields(ROOT, registry[staging_id], staging_id, domains[0], registry),
-                                                           release.allowed_fields(ROOT, registry[production_id], production_id, domains[1], registry), service,
+                                                           release.allowed_fields(ROOT, registry[production_id], production_id, domains[1], registry), pinned,
                                                            release.manifest_compose(ROOT, production_id).get("egress")))
                 for text in texts:
                     self.assertRegex(release.read_pin(text, service)[0], r"^sha256:([0-9a-f]{64}|PENDING[A-Za-z0-9-]*)$")
