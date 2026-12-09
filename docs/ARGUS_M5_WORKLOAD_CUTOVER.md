@@ -422,7 +422,7 @@ equivalent.
      expectedRevision: p.expectedRevision, policyVersion: p.policyVersion });
    await ensureStepUp();
    const a = await apiPost(`/api/operations/${c.payload.operation_id}/approve`,
-     { confirmation: p.confirmationPhrase });  // "deploy nodens-staging sha256:<ID>"
+     { confirmation: p.confirmationPhrase });  // "deploy nodens-staging <first 12 hex of the ID>"
    console.log(c.status, a.status, a.payload);
    ```
 

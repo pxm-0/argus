@@ -82,6 +82,41 @@ def rewrite_image(text: str, service: str, image_id: str, comment: str) -> str:
     return "".join(lines)
 
 
+def pinned_refs(text: str) -> dict[str, str]:
+    """Service -> allowlisted ref named in its image-line comment, for each service in the top-level services block."""
+    refs: dict[str, str] = {}
+    in_services, service = False, ""
+    for line in text.splitlines():
+        if re.match(r"\S", line) and not line.startswith("#"):
+            in_services = bool(re.fullmatch(r"services:\s*(#.*)?", line))
+            continue
+        header = re.fullmatch(r"  ([A-Za-z0-9._-]+):\s*(#.*)?", line)
+        if header:
+            service = header[1]
+        match = IMAGE_LINE.match(line)
+        if in_services and service and match:
+            ref = next((word for word in match["tail"].strip().lstrip("#").split() if valid_ref(word)), "")
+            if ref:
+                refs[service] = ref
+    return refs
+
+
+def short_id(value: str) -> str:
+    return value[7:19] if IMAGE_ID.fullmatch(value) else value
+
+
+def service_for_image(text: str, image: str, default_service: str, only_image: bool) -> str:
+    """The one service whose current pin names the same repository; a lone image with no match pins the workload service (first pin)."""
+    repository = image.split("@", 1)[0]
+    matches = [service for service, ref in pinned_refs(text).items() if ref.split("@", 1)[0] == repository]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches and only_image:
+        return default_service
+    raise ReleaseError("image-service-unknown", f"{repository} matches {len(matches)} services' current pins in compose.yml",
+                       "Pin images whose repository is already named once in compose.yml, or pin one image at a time.")
+
+
 def manifest_compose(repo: Path, workload_id: str) -> dict[str, Any]:
     try:
         manifest = json.loads((repo / "workloads" / workload_id / "manifest.json").read_text(encoding="utf-8"))
@@ -155,10 +190,10 @@ def strip_declared_egress(text: str, egress: Any) -> str:
     return "".join(line for i, line in enumerate(lines) if not (lists[0] < i < list_end and entry.fullmatch(line)))
 
 
-def normalised(text: str, fields: dict[str, str], service: str) -> list[str]:
-    """Compose lines with the allowed per-workload fields masked: project name, ingress and data paths, bridge name, secret refs, the pin."""
+def normalised(text: str, fields: dict[str, str], services: str | list[str]) -> list[str]:
+    """Compose lines with the allowed per-workload fields masked: project name, ingress and data paths, bridge name, secret refs, the pins."""
     # shortcut: line-based, not a YAML parser; comments stripped at ' #'. Upgrade if compose files need anchors or flow style.
-    pin = {i for i, _ in image_lines(text, service)}
+    pin = {i for service in ([services] if isinstance(services, str) else services) for i, _ in image_lines(text, service)}
     out: list[str] = []
     skip_indent: int | None = None
     for i, line in enumerate(text.splitlines()):
@@ -182,7 +217,7 @@ def normalised(text: str, fields: dict[str, str], service: str) -> list[str]:
     return out
 
 
-def compose_drift(staging: str, production: str, staging_fields: dict[str, str], production_fields: dict[str, str], service: str,
+def compose_drift(staging: str, production: str, staging_fields: dict[str, str], production_fields: dict[str, str], service: str | list[str],
                   production_egress: Any = None) -> list[str]:
     """Unified diff of the normalised files; empty when they differ only in allowed fields and production's declared egress network."""
     production = strip_declared_egress(production, production_egress)
@@ -257,25 +292,31 @@ def git(repo: Path, runner: Runner, *args: str) -> str:
     return result.stdout or ""
 
 
-def pr_body(title: str, ref: str, image_id: str, diff: str, checklist: list[str], workload_id: str) -> str:
+def pr_body(title: str, rows: list[tuple[str, str, str]], diff: str, checklist: list[str], workload_id: str, image_id: str) -> str:
+    """Short reviewed body: a was/now table, the diff folded, the P0 guard's required lines, then the deploy steps."""
+    table = "\n".join(f"| {service} | `{short_id(old)}` | `{short_id(new)}` |" for service, old, new in rows)
     items = "\n".join(f"- [ ] {item}" for item in checklist)
     return f"""## P0 Scope
 
-{title}. Only the `image:` line of the workload service changes.
+{title}. Only `image:` lines change.
 
 ## Summary
 
-- Ref: `{ref}`
-- Image ID (domain-reported): `{image_id}`
+| Service | Was | Now |
+| --- | --- | --- |
+{table}
+
+<details><summary>Diff (full IDs and refs)</summary>
 
 ```diff
 {diff.rstrip()}
 ```
 
+</details>
+
 ## Verification
 
-- `argus check` passed on this branch before the PR was opened.
-- Image imported into the trust domain with `argus-image-import`; the pin is the ID it reported.
+- `argus check` passed before the PR was opened; each image was imported with `argus-image-import` and pinned to the ID it reported.
 
 Acceptance summaries:
 
@@ -293,17 +334,16 @@ Acceptance summaries:
 
 ## Notes
 
-Acceptance summary N/A: this PR changes one reviewed pin; the import was the only server action.
+Acceptance summary N/A: pin-only change; the imports were the only server action.
 
 ## Rollback
 
-Revert this PR. After the revert merges, on the server run `git -C /srv/argus pull --ff-only` as the operator, then from a root shell `/opt/argus/current/scripts/argus-release-install --sha <merge sha>` with the merge commit of the revert PR (not this PR's; full 40-hex sha, copied from the merged PR, not read from the server), and redeploy the previous pin (its image stays loaded in the domain).
+Revert this PR; once the revert merges, run `git -C /srv/argus pull --ff-only` as the operator, then from a root shell `/opt/argus/current/scripts/argus-release-install --sha <merge sha>` with the revert's merge commit (full 40-hex sha, copied from the merged PR, not read from the server), and redeploy the previous pin (its image stays loaded).
 
 ## Deploy checklist
 
 {items}
-
-Next step after merge, server pull and release install: `argus workload deploy {workload_id} --revision {image_id}`
+- [ ] `argus workload deploy {workload_id} --revision {image_id}`, confirm with `deploy {workload_id} {short_id(image_id)}`, verify health
 """
 
 
@@ -336,24 +376,32 @@ def release_import(repo: Path, runner: Runner, workload_id: str, image: str) -> 
     return {"command": "release.import", "imageId": import_image(repo, runner, context["domain"], image), "trustDomain": context["domain"]}
 
 
-def release_pin(repo: Path, runner: Runner, workload_id: str, image: str, dry_run: bool) -> Result:
+def release_pin(repo: Path, runner: Runner, workload_id: str, images: list[str], dry_run: bool) -> Result:
     context = workload_context(repo, workload_id)
-    require_ref(image)
+    for image in images:
+        require_ref(image)
     before = context["compose"].read_text(encoding="utf-8")
-    image_id = PLACEHOLDER_ID if dry_run else import_image(repo, runner, context["domain"], image)
-    after = rewrite_image(before, context["service"], image_id, image)
+    services = [service_for_image(before, image, context["service"], len(images) == 1) for image in images]
+    if len(set(services)) != len(services):
+        raise ReleaseError("image-service-duplicate", "Two --image values pin the same service.", "Pass one image per service.", EXIT_INVOCATION)
+    after, rows = before, []
+    for service, image in zip(services, images):
+        image_id = PLACEHOLDER_ID if dry_run else import_image(repo, runner, context["domain"], image)
+        rows.append((service, read_pin(after, service)[0], image_id))
+        after = rewrite_image(after, service, image_id, image)
     diff = diff_text(str(context["compose"].relative_to(repo)), before, after)
     if dry_run:
         return {"command": "release.pin", "dryRun": True, "diff": diff, "note": "dry run: no import, no branch, no PR"}
-    checklist = [
-        SERVER_UPDATE_STEP,
-        "First pin for this workload: its manifest `operations` must allow deploy, start, stop and health",
-        "Deploy with the exact image ID; verify health",
-    ]
-    branch = f"release/{workload_id}-{image_id[7:19]}"
-    body = pr_body(f"Pin {workload_id} to a reviewed image", image, image_id, diff, checklist, workload_id)
-    url = open_pr(repo, runner, branch, context["compose"], after, f"chore(release): pin {workload_id} to {image_id[7:19]}", body)
-    return {"command": "release.pin", "branch": branch, "imageId": image_id, "prUrl": url,
+    primary_before = read_pin(before, context["service"])[0]
+    image_id = read_pin(after, context["service"])[0]
+    checklist = [SERVER_UPDATE_STEP]
+    if not IMAGE_ID.fullmatch(primary_before):
+        checklist.append("First pin for this workload: its manifest `operations` must allow deploy, start, stop and health")
+    branch = f"release/{workload_id}-{rows[0][2][7:19]}"
+    suffix = f" ({len(rows)} images)" if len(rows) > 1 else ""
+    body = pr_body(f"Pin {workload_id} to reviewed images", rows, diff, checklist, workload_id, image_id)
+    url = open_pr(repo, runner, branch, context["compose"], after, f"chore(release): pin {workload_id} to {rows[0][2][7:19]}{suffix}", body)
+    return {"command": "release.pin", "branch": branch, "imageId": image_id, "pinned": {service: new for service, _, new in rows}, "prUrl": url,
             "nextAction": f"After merge, server pull and release install: argus workload deploy {workload_id} --revision {image_id}"}
 
 
@@ -410,35 +458,41 @@ def promote(repo: Path, runner: Runner, staging_id: str, production_id: str | No
         raise ReleaseError("promote-roles-invalid", refusal.capitalize() + ".",
                            "Promote only from a staging-cell workload to a prod-cell workload (D030).")
     staging_text, production_text = staging["compose"].read_text(encoding="utf-8"), production["compose"].read_text(encoding="utf-8")
-    image_id, comment = read_pin(staging_text, staging["service"])
-    ref = next((word for word in comment.split() if valid_ref(word)), "")
-    if not IMAGE_ID.fullmatch(image_id) or not ref:
+    refs = pinned_refs(staging_text)  # every service pinned to an allowlisted ref is part of the release
+    pins = {service: read_pin(staging_text, service) for service in refs}
+    if staging["service"] not in refs or not all(IMAGE_ID.fullmatch(image_id) for image_id, _ in pins.values()):
         raise ReleaseError("promote-staging-unpinned", "Staging has no imported pin with a recorded image reference.",
                            "Run argus release pin for staging first.")
-    drift = compose_drift(staging_text, production_text, staging["fields"], production["fields"], staging["service"], production["egress"])
+    image_id = pins[staging["service"]][0]
+    drift = compose_drift(staging_text, production_text, staging["fields"], production["fields"], list(refs), production["egress"])
     if drift:
         raise ReleaseError("promote-compose-differs", "Staging and production compose differ beyond project name, ingress path, data paths, bridge name, "
-                           "declared egress network, secret refs and the image pin:\n"
+                           "declared egress network, secret refs and the image pins:\n"
                            + "\n".join(drift[:12]), "Align the two compose files in a reviewed PR first.")
     if not skip_evidence and not deploy_evidence(repo, runner, staging_id, image_id):
         raise ReleaseError("promote-staging-not-deployed", "No succeeded staging deploy of this image ID was found.",
                            "Deploy and verify staging first, or rerun with --skip-evidence-check after confirming it yourself.")
-    old_pin = read_pin(production_text, production["service"])[0]
-    after = rewrite_image(production_text, production["service"], image_id, comment)
+    rows = [(service, read_pin(production_text, service)[0], pins[service][0]) for service in refs]
+    rows = [row for row in rows if row[1] != row[2]]
+    if not rows:
+        raise ReleaseError("promote-nothing-to-do", f"{production_id} already runs every staging pin.", "Nothing to promote.")
+    after = production_text
+    for service, _, new in rows:
+        after = rewrite_image(after, service, new, pins[service][1])
     diff = diff_text(str(production["compose"].relative_to(repo)), production_text, after)
     if dry_run:
         return {"command": "promote", "dryRun": True, "diff": diff, "note": "dry run: no import, no branch, no PR"}
-    if import_image(repo, runner, production["domain"], ref) != image_id:
-        raise ReleaseError("promote-image-id-mismatch", "The production domain reported a different image ID than the staging pin.",
-                           "Do not promote; investigate the two imports.")
-    shown = f"# both pinned to the same ID\n# {staging_id}: image: {image_id}\n# {production_id}: image: {image_id} (was {old_pin})\n{diff}"
-    checklist = [f"Staging {staging_id} deployed and healthy on this ID",
-                 SERVER_UPDATE_STEP,
-                 "First promotion: grant the production manifest deploy, start, stop and health"]
-    body = pr_body(f"Promote {staging_id} to {production_id}", ref, image_id, shown, checklist, production_id)
+    for service, _, new in rows:
+        if import_image(repo, runner, production["domain"], refs[service]) != new:
+            raise ReleaseError("promote-image-id-mismatch", f"The production domain reported a different image ID than the staging pin for {service}.",
+                               "Do not promote; investigate the two imports.")
+    checklist = [f"Staging {staging_id} deployed and healthy on `{short_id(image_id)}`", SERVER_UPDATE_STEP]
+    if not IMAGE_ID.fullmatch(read_pin(production_text, production["service"])[0]):
+        checklist.append("First promotion: grant the production manifest deploy, start, stop and health")
+    body = pr_body(f"Promote {staging_id} to {production_id}", rows, diff, checklist, production_id, image_id)
     url = open_pr(repo, runner, f"release/{production_id}-{image_id[7:19]}", production["compose"], after,
                   f"chore(release): promote {staging_id} to {production_id}", body)
-    return {"command": "promote", "imageId": image_id, "prUrl": url,
+    return {"command": "promote", "imageId": image_id, "pinned": {service: new for service, _, new in rows}, "prUrl": url,
             "nextAction": f"After merge, server pull and release install: argus workload deploy {production_id} --revision {image_id}"}
 
 
@@ -454,7 +508,8 @@ def register(commands: Any, leaf: Callable[..., Any], description: Callable[...,
             "image loaded in the trust domain" + ("; branch and PR" if pin else ""), "image ID" + (" and PR URL" if pin else ""),
             f"argus release {action} nodens-staging --image ghcr.io/pxm-0/nodens@sha256:<digest>", "retry; imports are idempotent. Never deploys", "reviewed configuration and the server image importer over SSH"))
         item.add_argument("workload_id")
-        item.add_argument("--image", required=True, help="ghcr.io/pxm-0/<name>@sha256:<digest>")
+        item.add_argument("--image", required=True, action="append" if pin else "store",
+                          help="ghcr.io/pxm-0/<name>@sha256:<digest>" + ("; repeat to pin several services from one build" if pin else ""))
         if pin:
             item.add_argument("--dry-run", action="store_true", help="preview only: print the diff; no import, branch or PR")
     item = leaf(commands, "promote", help_text="promote the staging pin to production through a PR", contract=description(

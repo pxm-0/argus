@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -25,6 +26,7 @@ OLD_ID = "sha256:" + "1" * 64
 NEW_ID = "sha256:" + "2" * 64
 DIGEST = "sha256:" + "d" * 64
 REF = f"ghcr.io/pxm-0/nodens@{DIGEST}"
+WORKER_REF = f"ghcr.io/pxm-0/nodens-worker@{DIGEST}"
 COMPOSE = """# reviewed
 name: {name}
 
@@ -342,6 +344,60 @@ class CommandTests(unittest.TestCase):
                         self.assertEqual(0, line.count("`") % 2)
                         self.assertRegex(line, r"`[^`]*<merge sha>[^`]*`")
 
+    def assert_p0_guard_passes(self, gh_log: str) -> None:
+        """The generated body must pass .github/workflows/p0-pr-guard.yml as written."""
+        workflow = (ROOT / ".github" / "workflows" / "p0-pr-guard.yml").read_text()
+        guard = textwrap.dedent(workflow.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0])
+        body = gh_log.split("--body ", 1)[1]
+        done = subprocess.run([sys.executable, "-c", guard], env={**os.environ, "PR_BODY": body, "PR_BASE": "main"}, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stdout + done.stderr)
+
+    def multi_service(self, name: str, pin: str, worker_pin: str) -> str:
+        worker = f"  worker:\n    image: {worker_pin}  # {WORKER_REF}\n    restart: unless-stopped\n"
+        return compose(name, pin, REF).replace("  argus-ingress:\n", worker + "  argus-ingress:\n")
+
+    def test_pin_several_services_from_one_build_in_one_pr(self) -> None:
+        self.write_compose("nodens-staging", self.multi_service("nodens-staging", OLD_ID, OLD_ID).replace("managed-ingress", "sandbox-ingress"))
+        subprocess.run(["git", "commit", "-qam", "worker"], cwd=self.repo, check=True)
+        self.script("ssh", FAKE_SSH.format(id=NEW_ID), self.bin)
+        code, payload, _ = self.invoke("release", "pin", "nodens-staging", "--image", WORKER_REF, "--image", REF)
+        self.assertEqual(0, code, payload)
+        self.assertEqual({"worker": NEW_ID, "nodens": NEW_ID}, payload["data"]["pinned"])
+        self.assertEqual(2, len(self.calls("ssh")))
+        text = (self.repo / "workloads/nodens-staging/source/compose.yml").read_text()
+        self.assertEqual((NEW_ID, WORKER_REF), release.read_pin(text, "worker"))
+        self.assertEqual((NEW_ID, REF), release.read_pin(text, "nodens"))
+        gh = (self.log / "gh").read_text()
+        for service in ("worker", "nodens"):
+            self.assertIn(f"| {service} | `{OLD_ID[7:19]}` | `{NEW_ID[7:19]}` |", gh)
+        self.assertNotIn("First pin", gh)
+        self.assert_p0_guard_passes(gh)
+
+    def test_pin_refuses_an_image_no_service_names(self) -> None:
+        other = f"ghcr.io/pxm-0/other@{DIGEST}"
+        for images in ((other, REF), (REF, REF)):
+            code, payload, _ = self.invoke("release", "pin", "nodens-staging", *[arg for image in images for arg in ("--image", image)], "--dry-run")
+            self.assertIn(payload["error"]["code"], ("image-service-unknown", "image-service-duplicate"))
+        self.assertEqual([], self.calls("ssh"))
+
+    def test_promote_carries_every_pinned_service(self) -> None:
+        self.write_compose("nodens-staging", self.multi_service("nodens-staging", OLD_ID, OLD_ID).replace("managed-ingress", "sandbox-ingress"))
+        self.write_compose("nodens-production", self.multi_service("nodens-production", NEW_ID, NEW_ID))
+        subprocess.run(["git", "commit", "-qam", "worker"], cwd=self.repo, check=True)
+        code, payload, _ = self.invoke("promote", "nodens-staging", "--skip-evidence-check")
+        self.assertEqual(0, code, payload)
+        text = (self.repo / "workloads/nodens-production/source/compose.yml").read_text()
+        self.assertEqual((OLD_ID, WORKER_REF), release.read_pin(text, "worker"))
+        self.assertEqual((OLD_ID, REF), release.read_pin(text, "nodens"))
+        self.assertEqual(2, len(self.calls("ssh")))
+        self.assertNotIn("First promotion", (self.log / "gh").read_text())
+        self.assert_p0_guard_passes((self.log / "gh").read_text())
+
+    def test_promote_refuses_when_production_already_matches(self) -> None:
+        self.write_compose("nodens-production", compose("nodens-production", OLD_ID, REF))
+        self.assertEqual("promote-nothing-to-do", self.promote_refusal("--skip-evidence-check"))
+        self.assertEqual([], self.calls("ssh"))
+
     def test_pin_imports_commits_and_opens_pr(self) -> None:
         self.script("ssh", FAKE_SSH.format(id=NEW_ID), self.bin)
         code, payload, _ = self.invoke("release", "pin", "nodens-staging", "--image", REF)
@@ -371,6 +427,8 @@ class CommandTests(unittest.TestCase):
         self.assertIn(installer, rollback)
         for section in ("## P0 Scope", "## Summary", "## Verification", "## Safety Checklist", "## Notes", "## Rollback"):
             self.assertIn(section, gh)
+        self.assertIn(f"confirm with `deploy nodens-staging {NEW_ID[7:19]}`", gh)
+        self.assert_p0_guard_passes(gh)
 
     def test_ssh_host_comes_from_environment(self) -> None:
         with patch.dict(os.environ, {"ARGUS_SSH_HOST": "ops@box"}):
@@ -475,7 +533,8 @@ class CommandTests(unittest.TestCase):
         text = (self.repo / "workloads/nodens-production/source/compose.yml").read_text()
         self.assertEqual(OLD_ID, release.read_pin(text, "nodens")[0])
         self.assertEqual([f"oreochiserver sudo -n /opt/argus/current/scripts/argus-image-import --domain personal-managed --image {REF}"], self.calls("ssh"))
-        self.assertIn(f"nodens-production: image: {OLD_ID} (was sha256:PENDING-x)", (self.log / "gh").read_text())
+        self.assertIn(f"| nodens | `sha256:PENDING-x` | `{OLD_ID[7:19]}` |", (self.log / "gh").read_text())
+        self.assertIn("First promotion", (self.log / "gh").read_text())
         self.assert_server_update_named((self.log / "gh").read_text(), payload["data"]["nextAction"],
                                         f"argus workload deploy nodens-production --revision {OLD_ID}")
 
