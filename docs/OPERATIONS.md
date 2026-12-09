@@ -374,9 +374,7 @@ argus operation show 00000000-0000-0000-0000-000000000000 --json
 
 `server-mutation` — `argus release import <workload> --image <ref>`
 
-`server-mutation` — `argus release pin <workload> --image <ref> [--image <ref> ...]` (one `--image` per service, matched by the repository its current pin names)
-
-`argus promote` copies every service pinned to an allowlisted ref. The deploy confirmation is `deploy <workload> <first 12 hex of the ID>`.
+`server-mutation` — `argus release pin <workload> --image <ref>`
 
 `server-mutation` — `argus promote <staging-id> [<production-id>]`
 
@@ -386,14 +384,16 @@ Root-only, TTY-only enrolment of one operator's TOTP second factor; see
 `docs/RUNBOOKS/operator-session-diagnosis.md`.
 
 Pin imports the allowlisted digest over `ssh $ARGUS_SSH_HOST sudo -n
-$ARGUS_REMOTE_REPO/scripts/argus-image-import` (default `/opt/argus/current`), rewrites only the workload service's `image:` line, runs
-`argus check`, and opens a PR; `--dry-run` prints the diff only. Promote
+$ARGUS_REMOTE_REPO/scripts/argus-image-import` (default `/opt/argus/current`), rewrites only the matching `image:` lines, runs
+`argus check`, and opens a PR. Repeat `--image` to pin several services from one build in one PR; each goes to the service whose
+current pin names the same repository; `--dry-run` prints the diff only. Promote
 defaults the production ID to the staging workload's `promotesTo` (so
 `argus promote ns` promotes to `nodens-production`) and
 refuses unless `promotesTo` is registered, the two compose files differ only in
 name, ingress path (managed or sandbox ingress dir) and secret refs, and a succeeded staging deploy of the image
 ID is found in the operations ledger. The ledger is `argus-control` only, so when the local read fails the check runs
-`ssh $ARGUS_SSH_HOST sudo -n $ARGUS_REMOTE_REPO/scripts/argus-promote-evidence` (read-only; needs this change pulled on the server); `--skip-evidence-check` bypasses it. Neither command deploys. See
+`ssh $ARGUS_SSH_HOST sudo -n $ARGUS_REMOTE_REPO/scripts/argus-promote-evidence` (read-only; needs this change pulled on the server); `--skip-evidence-check` bypasses it. Promote carries every service pinned to an allowlisted ref. Neither command deploys; the deploy confirmation is
+`deploy <workload> <first 12 hex of the ID>`. See
 `docs/ARGUS_M5_WORKLOAD_CUTOVER.md`.
 
 ## Doctor and contributor check
