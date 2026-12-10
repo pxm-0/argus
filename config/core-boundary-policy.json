@@ -18,7 +18,7 @@
   "dependencyPolicy": {
     "mode": "python-standard-library-only",
     "allowedThirdPartyImports": [],
-    "expectedSbomDigest": "sha256:30c89c7b795df5473c692824e07380cc511c0921dcf0059ccac173610b87c412"
+    "expectedSbomDigest": "sha256:626ae8d05680968b4fcc505afc09040f73d963d851cabaca382244b31d951a32"
   },
   "dynamicLoadPolicy": {
     "default": "deny",
@@ -64,7 +64,7 @@
   },
   "networkPolicy": {
     "default": "deny-undeclared-importer",
-    "expectedEndpointDigest": "sha256:e8e8a03168dda7235e131ff4ae0a1a4a94c00d49e93d7407758c8957c8cd21b2",
+    "expectedEndpointDigest": "sha256:c1331e1f8aa041fcb46cc40737fae2bdb7ae425b2466e0c1fc3f838c8a0232d9",
     "declaredEntrypoints": [
       {
         "path": "control-plane/api/server.py",
@@ -77,6 +77,10 @@
       {
         "path": "scripts/argus-collector-protocol-acceptance",
         "authority": "temporary-local-unix-socket-conformance-only"
+      },
+      {
+        "path": "scripts/argus_access_token.py",
+        "authority": "configured-cloudflare-access-signing-keys-https-read"
       },
       {
         "path": "scripts/argus-alert",

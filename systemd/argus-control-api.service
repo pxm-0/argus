@@ -21,6 +21,8 @@ Environment=ARGUS_PROXY_TOKEN_FILE=%d/operator-proxy-token
 Environment=ARGUS_SESSION_DB=/var/lib/argus/control/session.sqlite3
 Environment=ARGUS_OPERATIONS_DB=/var/lib/argus/control/operations.sqlite3
 Environment=ARGUS_LEDGER_REQUIRE_EXISTING=1
+# D034 operator route (optional, server only): ARGUS_ACCESS_TEAM, ARGUS_ACCESS_AUD, ARGUS_ACCESS_OPERATOR.
+EnvironmentFile=-/etc/argus/access.env
 ExecStart=/usr/bin/python3 /srv/argus/control-plane/api/server.py
 Restart=on-failure
 RestartSec=3
