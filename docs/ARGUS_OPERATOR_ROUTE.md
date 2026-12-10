@@ -48,16 +48,23 @@ Residual risks:
 Each step is one PR and is verified before the next. Nothing is reachable before
 step 4.
 
-- [ ] 1. Accept D034; amend the hard rules in `CLAUDE.md`, `docs/PR_WORKFLOW.md`,
+- [x] 1. Accept D034; amend the hard rules in `CLAUDE.md`, `docs/PR_WORKFLOW.md`,
       the PR template, the PR guard and `docs/NODENS_PUBLIC_ROUTE.md`.
       Verify: the guard accepts the new route line and still rejects others.
-- [ ] 2. Token check in the control API, using the distribution's JWT library
-      (no hand-written signature code). The algorithm is pinned; issuer, audience
-      and key URL come from server config, never from the token; key fetches have
-      a short timeout and rate-limited refresh; a missing library or config
-      disables only this check, never API startup. Verify: one test per refused
-      case and one allowed case; it runs under the API unit's existing hardening
-      on the server.
+- [ ] 2. Token check in the control API (`GET /api/access/verify`). Argus core
+      is standard-library only, so signatures are checked by the system's
+      `openssl`, never by hand-written code. The algorithm is pinned; issuer,
+      audience and key URL come from server config, never from the token; key
+      fetches have a short timeout and rate-limited refresh; missing or unsafe
+      config disables only this check, never API startup. Verify: tests for each
+      refused case and the allowed one; on the server, after deploy, it runs under
+      the API unit's hardening.
+
+      Server config is optional until step 4: `/etc/argus/access.env`
+      (root-owned, mode 0600) with `ARGUS_ACCESS_TEAM` (the team name before
+      `.cloudflareaccess.com`), `ARGUS_ACCESS_AUD` (the application's audience
+      tag) and `ARGUS_ACCESS_OPERATOR` (the operator's email). Reinstall the API
+      unit and restart it to apply.
 - [ ] 3. Read-only socket listener, generated next to the tailnet one. It runs
       the token check (`forward_auth`) in one `route` block ahead of both the
       static files and the API proxy; a non-2xx answer or an unreachable API
