@@ -52,9 +52,9 @@
       "updatedBy": "operator-review"
     },
     "concordance-archive": {
-      "privacy": "unclassified",
-      "reason": "D032: published Concordance releases only; no accounts, forms or secrets; tailnet-only until the D032 public stage.",
-      "updatedAt": "2026-12-07",
+      "privacy": "personal",
+      "reason": "D032 privacy review: published Concordance releases only, including the operator's own essays; no accounts, forms or secrets.",
+      "updatedAt": "2026-12-11",
       "updatedBy": "operator-review"
     },
     "concordance-editor": {
