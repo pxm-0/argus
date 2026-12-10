@@ -4,9 +4,9 @@ The private editor runs as two typed-deploy workloads:
 `concordance-editor-staging` (`personal-sandbox`, tailnet `:8457`) promotes to
 `concordance-editor` (`personal-managed`, tailnet `:8458`). The editor never gets
 a public route (D032). Prod adds only the D033 identity bridge
-(`argus-ccde-idp`, control plane only, DNS and TCP 443). Prod operations stay
-denied until the first promotion PR. That PR also needs a reviewed Postgres
-dump and a restore test.
+(`argus-ccde-idp`, control plane only, DNS and TCP 443). Prod allows
+deploy, start, stop and health since the first promotion PR; the Postgres dump
+and restore drill is in `docs/BACKUP_AND_RESTORE.md`.
 
 ## Shape
 
