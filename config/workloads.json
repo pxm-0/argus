@@ -474,7 +474,7 @@
     {
       "id": "concordance-editor",
       "name": "Concordance Editor",
-      "description": "Concordance private editor: control plane, publisher and in-process renderer on the reviewed typed-deploy path. Production; every mutation stays denied until the first promotion PR.",
+      "description": "Concordance private editor: control plane, publisher and in-process renderer on the reviewed typed-deploy path. Production, tailnet only.",
       "lifecycle": "discovered",
       "kind": "web-app",
       "paths": {
@@ -496,7 +496,7 @@
         "observedBindings": []
       },
       "health": {
-        "enabled": false,
+        "enabled": true,
         "url": "https://oreochiserver.tail0a3a58.ts.net:8458/login",
         "expectedStatus": 200,
         "timeoutSeconds": 3

@@ -135,6 +135,11 @@ def with_prod_rules(policy: str) -> str:
     return policy.replace('"argus-kadath" accept;\n', '"argus-kadath" accept;\n' + NDNS_PROD_RULE, 1)
 
 
+def without_editor(rendered: str) -> str:
+    # The editor's rules (two bridges, D033 egress) are asserted by TypedEgressTests.
+    return "".join(line for line in rendered.splitlines(keepends=True) if "argus-ccde-prd" not in line and "argus-ccde-idp" not in line)
+
+
 class RuntimeRunner(module.Runner):
     """Docker and namespace inventory for the listed running projects."""
 
@@ -240,13 +245,13 @@ class TypedDeployProjectTests(unittest.TestCase):
         expected = with_prod_rules(INSTALLED_POLICY)
         absent = self.plan(SANDBOX)
         running = self.plan([*SANDBOX, PRODUCTION])
-        self.assertEqual(expected, absent["rendered"])
-        self.assertEqual(expected, running["rendered"])
+        self.assertEqual(expected, without_editor(absent["rendered"]))
+        self.assertEqual(absent["rendered"], running["rendered"])
         # The typed project never reaches cutover-only inventories or egress.
         self.assertEqual(absent["planDigest"], running["planDigest"])
         self.assertNotIn("nodens-production", {item["project"] for item in running["containers"]})
         self.assertNotIn('"argus-ndns-prd" oifname "tap0"', running["rendered"])
-        self.assertEqual({"career-ops-production": "argus-crop-prd", "concordance-archive": "argus-ccda-prd", "nodens-production": "argus-ndns-prd"}, module.discover_runtime(
+        self.assertEqual({"career-ops-production": "argus-crop-prd", "concordance-archive": "argus-ccda-prd", "concordance-editor": "argus-ccde-prd", "nodens-production": "argus-ndns-prd"}, module.discover_runtime(
             ROOT, "personal-managed", RuntimeRunner([*SANDBOX, PRODUCTION])
         )["typedBridges"])
 
@@ -260,8 +265,8 @@ class TypedDeployProjectTests(unittest.TestCase):
         plan = self.plan([PRODUCTION])
         self.assertEqual({}, plan["configuredProjects"])
         self.assertEqual({"hastur": "hastur", "kadath": "kadath-live"}, plan["absentProjects"])
-        self.assertEqual({}, plan["egress"])
-        forward = [line for line in plan["rendered"].splitlines() if line.strip().startswith("iifname") and "masquerade" not in line]
+        self.assertEqual(["concordance-editor"], list(plan["egress"]))
+        forward = [line for line in without_editor(plan["rendered"]).splitlines() if line.strip().startswith("iifname") and "masquerade" not in line]
         self.assertEqual(PROD_RULE.splitlines(), forward)
         self.assertIn("policy drop;", plan["rendered"])
         partial = self.plan([SANDBOX[0], PRODUCTION])
@@ -275,12 +280,12 @@ class TypedDeployProjectTests(unittest.TestCase):
         specs, _egress = module._sandbox_specs(ROOT)
         self.assertIn("nodens", specs)
         staging_only = self.plan([PRODUCTION])
-        self.assertIn(PROD_RULE, staging_only["rendered"])
+        self.assertIn(PROD_RULE, without_editor(staging_only["rendered"]))
         result = module.probe_connectivity(ROOT, staging_only, ProbeRunner())
         self.assertEqual(("pass", 0), (result["result"], result["totalChecks"]))
         # Real-server shape: hastur and kadath-live running alongside nodens-production.
         full = self.plan([*SANDBOX, PRODUCTION])
-        self.assertEqual(with_prod_rules(INSTALLED_POLICY), full["rendered"])
+        self.assertEqual(with_prod_rules(INSTALLED_POLICY), without_editor(full["rendered"]))
         services = {str(spec["project"]): str(spec["endpoint_service"]) for spec in specs.values()}
         endpoints = [
             {"project": project, "network": network, "service": services[project], "addresses": [address]}
@@ -294,7 +299,7 @@ class TypedDeployProjectTests(unittest.TestCase):
         for projects in ([production], []):
             with self.subTest(running=bool(projects)):
                 plan = module.build_plan(ROOT, "personal-managed", RuntimeRunner(projects), now=self.NOW)
-                forward = [line.strip() for line in plan["rendered"].splitlines() if line.strip().startswith("iifname")]
+                forward = [line.strip() for line in without_editor(plan["rendered"]).splitlines() if line.strip().startswith("iifname")]
                 self.assertEqual([line.strip() for line in PROD_RULE.splitlines()], forward)
                 self.assertIn("policy drop;", plan["rendered"])
         rogue = ("rogue", "default", "f", "argus-rogue", "web", "172.22.0.2", 106)
@@ -351,7 +356,8 @@ class TypedDeployProjectTests(unittest.TestCase):
 
     def test_cutover_reports_no_drift_while_staging_runs(self, _child: mock.Mock) -> None:
         cutover = load_cutover()
-        expected = with_prod_rules(INSTALLED_POLICY)
+        expected = self.plan(SANDBOX)["rendered"]
+        self.assertEqual(with_prod_rules(INSTALLED_POLICY), without_editor(expected))
         with (
             mock.patch.object(cutover, "ROOT", ROOT),
             mock.patch.object(cutover, "FirewallRunner", return_value=RuntimeRunner([*SANDBOX, PRODUCTION])),
