@@ -119,9 +119,9 @@
         "probePath": "/healthz"
       },
       "cloudflare": {
-        "enabled": false,
-        "hostname": "",
-        "mode": "disabled",
+        "enabled": true,
+        "hostname": "concordance.nodens.dev",
+        "mode": "protected",
         "requiresAuth": true
       }
     },

@@ -435,7 +435,7 @@
         "service": "archive"
       },
       "network": {
-        "localUrl": "",
+        "localUrl": "unix:/var/lib/argus/managed-ingress/concordance-archive/upstream.sock",
         "internalPort": 0,
         "observedBindings": []
       },
