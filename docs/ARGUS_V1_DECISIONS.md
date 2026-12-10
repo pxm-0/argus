@@ -355,6 +355,30 @@ In detail:
 - Connectivity probes after the editor deploy: the control plane reaches an HTTPS host; the database, object storage, publisher and runner reach nothing outside their bridge; the control plane cannot reach a non-443 port.
 - Rollback rehearsed: removing the declaration and re-applying the plan drops the rules, and the editor keeps working in standalone login.
 
+### D034: Show the dashboard, read-only, at argus.nodens.dev behind Cloudflare Access
+
+**Status:** Proposed 2026-12-11. Not accepted: it enables nothing until the operator accepts it, and each rollout step then lands through its own PR. Once accepted it partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and amends D027's "the dashboard and control API stay tailnet-only", for this read-only route only.
+
+**Decision:** The operator may view the Argus dashboard at `argus.nodens.dev` through the existing D027 named tunnel. It is never public and it cannot operate anything. In detail:
+
+- Cloudflare Access, limited to the operator, sits in front of the hostname.
+- The origin does not rely on Access alone. It verifies the Access token (signature, audience, issuer, expiry and operator identity) on every request, static files included, and refuses when it cannot.
+- The route has its own proxy listener on a unix socket. It accepts only `GET` and `HEAD`, forwards no cookies, tailnet identity or `X-Argus-*` headers from the client, and never adds the proxy credential, so no operator session can exist on it.
+- No Argus credential (control token, TOTP code, session cookie) crosses Cloudflare.
+- The hostname is declared as an operator route in the exposure config, apart from `publicAllowlist`, so no workflow can promote it to `cloudflare-public`.
+- Operating Argus through this hostname needs a new decision.
+- Tailscale stays the operator's control path. Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned.
+
+**Reason:** The operator wants to check the estate from a device that is not on the tailnet. Viewing covers that. Control would send credentials through a third party that terminates TLS and would put restart, rollback and access operations one account compromise closer to the internet.
+
+**Threat model, plan and rollback:** `docs/ARGUS_OPERATOR_ROUTE.md`.
+
+**Verification:**
+- Tests for each refused token case (missing, bad signature, wrong audience or issuer, expired, unknown identity, signing keys unavailable) and for the one allowed case.
+- On `oreochiserver`, a request sent straight to the route's socket without a valid token is refused, and every method other than `GET` and `HEAD` is refused with one.
+- An unauthenticated probe of the hostname is blocked by Access; the operator confirms the dashboard loads through it.
+- Rollback rehearsed by removing the ingress rule and restarting the connector, after which `nodens.dev` serves again.
+
 ## Viability Evidence
 
 Evidence was collected read-only from the primary host on 2026-07-14. Detailed output remains in the private task transcript and must be recollected under the server-required issue before it is used as acceptance evidence.

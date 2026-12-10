@@ -1,0 +1,93 @@
+# Read-only operator route: threat model, plan and rollback
+
+Decision: [D034](ARGUS_V1_DECISIONS.md) (**proposed**, nothing is enabled). This
+document is public, so it describes controls and failure modes in general terms
+only: no addresses, ports, credentials or live weaknesses.
+
+## What becomes reachable
+
+`https://argus.nodens.dev`, for the operator only: the dashboard's pages and its
+read-only state (workload manifests including backup settings, routes and private
+network addresses, exposure, alerts, recent audit events with actor identities,
+image and operation status, topology and host metrics).
+
+Not reachable: sign-in, sessions, operations, container logs, backup contents or
+actions, access changes, migrations, workloads, the host.
+
+## Path of a request
+
+```text
+operator -> Cloudflare edge (TLS, Access) -> named tunnel (outbound from the host)
+         -> cloudflared -> unix socket -> read-only proxy listener
+         -> token check (every request) -> dashboard files / read-only API
+```
+
+## Threats and controls
+
+| Threat | Control |
+| --- | --- |
+| Access application removed, misconfigured or widened | The origin verifies the Access token itself and admits only the one configured operator email, which must also be an enabled owner. Removing the application leaves requests without a token, which are refused. |
+| Client forges a tailnet identity through Cloudflare | The listener drops client identity headers and cookies and never adds the proxy credential, so the API cannot treat the request as an operator session. |
+| Someone changes state through the public hostname | Only `GET` and `HEAD` pass the listener, and no session can be created on it. |
+| Connector compromise reaches the control plane | The connector gains one socket and no other path. Without a valid Access token that socket refuses everything. Its loopback and private-network egress stays denied. |
+| Operator route promoted to public | It is not in `publicAllowlist`, so policy and activation have no public state for it. The ingress check accepts the hostname only as the declared operator route. |
+| Estate details cached at the edge | The listener sends `Cache-Control: no-store`. |
+| Signing keys cannot be fetched or have rotated | The check fails closed. The tailnet path is unaffected. |
+
+Residual risks:
+
+- Cloudflare terminates TLS and issues the Access token. A compromise of
+  Cloudflare, the Cloudflare account or the operator's Access identity can read
+  the dashboard. It cannot operate Argus.
+- The read-only state describes the estate and would help an attacker plan.
+- The connector, which also serves the public routes, now sits in front of a
+  control-plane listener. The token check is what contains that.
+
+## Plan
+
+Each step is one PR and is verified before the next. Nothing is reachable before
+step 4.
+
+- [ ] 1. Accept D034; amend the hard rules in `CLAUDE.md`, `docs/PR_WORKFLOW.md`,
+      the PR template, the PR guard and `docs/NODENS_PUBLIC_ROUTE.md`.
+      Verify: the guard accepts the new route line and still rejects others.
+- [ ] 2. Token check in the control API, using the distribution's JWT library
+      (no hand-written signature code). The algorithm is pinned; issuer, audience
+      and key URL come from server config, never from the token; key fetches have
+      a short timeout and rate-limited refresh; a missing library or config
+      disables only this check, never API startup. Verify: one test per refused
+      case and one allowed case; it runs under the API unit's existing hardening
+      on the server.
+- [ ] 3. Read-only socket listener, generated next to the tailnet one. It runs
+      the token check (`forward_auth`) in one `route` block ahead of both the
+      static files and the API proxy; a non-2xx answer or an unreachable API
+      refuses. Of the API it proxies only `/api/dashboard-state`,
+      `/api/workloads`, `/api/metrics` and `/api/session`. The socket sits in its
+      own directory, open only to the proxy and the connector (explicit group and
+      mode), and the connector unit binds only that directory. The dashboard hides
+      controls on this route. Verify: on the server, refused methods, and a static
+      file and an API path both refused without a token; the tailnet dashboard
+      behaves as before.
+- [ ] 4. Operator route in the exposure config, accepted by doctor, reconcile,
+      smoke and activation (which checks the whole ingress), only with the route's
+      socket as its service; activation and rollback steps. The operator creates
+      the Access application first, then the ingress rule and DNS record. Verify:
+      the D034 verification list, and an existing public route still activates.
+
+Out of scope: any operation or sign-in through this hostname, a public stage,
+other operators, other hostnames.
+
+Operator prerequisite: the Access identity must be the same email address as the
+owner entry the API already trusts, or step 2 needs an explicit mapping.
+
+## Rollback
+
+Each of the first two steps alone stops traffic.
+
+1. Remove the `argus.nodens.dev` ingress rule by hand, validate, and restart the
+   connector (public routes drop briefly).
+2. Remove the read-only listener and reload the proxy.
+3. Remove the DNS record and the Access application.
+4. Revert the operator route and rule changes through a pull request.
+
+The tailnet dashboard is not touched at any stage.
