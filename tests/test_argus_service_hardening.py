@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import runpy
 import subprocess
 import sys
@@ -53,7 +54,9 @@ class ApiUnitHardeningTests(unittest.TestCase):
         self.assertEqual(["cloudflared"], keys["User"])
         self.assertEqual([""], keys["CapabilityBoundingSet"])
         self.assertEqual(["strict"], keys["ProtectSystem"])
-        self.assertEqual(["/var/lib/argus/managed-ingress/nodens-production"], keys["BindReadOnlyPaths"])
+        # Exactly the allowlisted public routes: a route without its bind answers 502.
+        allowlist = json.loads((ROOT / "config" / "exposure.json").read_text())["providers"]["cloudflare"]["publicAllowlist"]
+        self.assertEqual(sorted(f"/var/lib/argus/managed-ingress/{entry['workloadId']}" for entry in allowlist), sorted(keys["BindReadOnlyPaths"]))
         self.assertEqual(["/var/lib/argus:ro"], keys["TemporaryFileSystem"])
         hidden = keys["InaccessiblePaths"][0].split()
         for path in ("-/srv", "-/etc/argus", "-/run/docker.sock", "-/var/run/docker.sock"):

@@ -21,6 +21,8 @@ Ubuntu. Then:
 sudo install -m 0644 systemd/sysusers.d/argus-cloudflared.conf /etc/sysusers.d/
 sudo systemd-sysusers /etc/sysusers.d/argus-cloudflared.conf
 sudo setfacl -m u:cloudflared:x <production ingress directory of nodens-production>
+# D032: the same grant for concordance-archive. Both directories are also named in the unit's BindReadOnlyPaths.
+sudo setfacl -m u:cloudflared:x <production ingress directory of concordance-archive>
 sudo install -m 0644 systemd/cloudflared.service /etc/systemd/system/cloudflared.service
 sudo systemctl daemon-reload   # do not enable or start yet
 ```
