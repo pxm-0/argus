@@ -6,7 +6,7 @@
   "canonicalRoot": "/srv/argus/workloads/concordance-archive",
   "sourcePath": "/srv/argus/workloads/concordance-archive/source",
   "privacyCompatibility": "personal",
-  "accessCompatibility": "cloudflare-protected",
+  "accessCompatibility": "cloudflare-public",
   "runtime": {
     "type": "docker-compose",
     "compose": {
@@ -119,17 +119,17 @@
     ]
   },
   "security": {
-    "publicAllowed": false,
+    "publicAllowed": true,
     "trackedByArgusGit": true,
     "classification": "unclassified",
-    "publicExposureAllowed": false,
+    "publicExposureAllowed": true,
     "forbiddenTargets": [
       "legacy-rootful"
     ],
     "notes": [
       "Public exposure and runtime mutation are denied by default.",
       "Only source/compose.yml is tracked: it pins domain-local image IDs, declares no published ports, and binds the release tree read-only from a server-local path outside git.",
-      "D032: the only Cloudflare route is concordance.nodens.dev, protected stage first; publicAllowed stays false until the protected stage is verified. Never Funnel or a public listener.",
+      "D032: the only Cloudflare route is concordance.nodens.dev, protected stage verified 2026-12-11; public stage approved by the operator 2026-12-11. Never Funnel or a public listener.",
       "Deploy, start, stop and health enabled by the first promotion PR; everything else stays denied."
     ]
   }

@@ -87,7 +87,7 @@
       "lastError": ""
     },
     "concordance-archive": {
-      "desired": "cloudflare-protected",
+      "desired": "cloudflare-public",
       "effective": "none",
       "urls": {
         "local": "",
