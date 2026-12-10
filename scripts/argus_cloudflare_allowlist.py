@@ -202,6 +202,22 @@ def probe_passes(mode: str, probe: Any) -> bool:
     return mode == "public" and probe.get("status") == 200
 
 
+def stage_probes_pass(mode: str, probes: dict[str, Any]) -> bool:
+    """Every probe passes; in public mode a hostname may instead redirect permanently over HTTPS to one that answered 200 (www -> apex, D027)."""
+    serving = {host for host, probe in probes.items() if probe_passes(mode, probe)}
+
+    def redirects_to_serving(probe: Any) -> bool:
+        return (
+            mode == "public"
+            and isinstance(probe, dict)
+            and probe.get("status") in {301, 308}
+            and probe.get("accessBlocked") is False
+            and probe.get("redirectHost") in serving
+        )
+
+    return all(host in serving or redirects_to_serving(probe) for host, probe in probes.items())
+
+
 def _rollback_cutoff(evidence: list[dict[str, Any]], workload_id: str) -> str:
     stamps = [
         str(payload.get("recordedAt", ""))
@@ -231,7 +247,7 @@ def has_stage_evidence(evidence: list[dict[str, Any]], workload_id: str, mode: s
             or not hostnames
             or (hostname and hostname not in hostnames)
             or set(probes) != set(hostnames)
-            or not all(probe_passes(mode, probe) for probe in probes.values())
+            or not stage_probes_pass(mode, probes)
         ):
             continue
         if mode == "protected" and payload.get("authenticatedConfirmed") is not True:

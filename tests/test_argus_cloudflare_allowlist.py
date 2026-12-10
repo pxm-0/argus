@@ -33,6 +33,7 @@ from argus_cloudflare_allowlist import (  # noqa: E402
     parse_ingress,
     provider_ready,
     public_allowlist,
+    stage_probes_pass,
 )
 
 
@@ -197,6 +198,21 @@ class EffectiveGateTests(unittest.TestCase):
         self.assertFalse(has_stage_evidence([{**evidence("public"), "unauthenticatedProbes": {HOST: {"status": 403, "accessBlocked": True}}}], WORKLOAD, "public"))
         self.assertFalse(has_stage_evidence([evidence("protected", hostname="old.example.com")], WORKLOAD, "protected", HOST))
         self.assertFalse(has_stage_evidence([{**evidence("protected"), "validation": {"ok": False}}], WORKLOAD, "protected"))
+
+    def test_public_probes_accept_only_a_permanent_https_redirect_to_a_serving_hostname(self) -> None:
+        # Regression: D027 makes www a permanent redirect to the apex, so public activation could never pass.
+        www = "www." + HOST
+        apex_ok = {"status": 200, "accessBlocked": False}
+        to_apex = {"status": 301, "accessBlocked": False, "redirectHost": HOST}
+        self.assertTrue(stage_probes_pass("public", {HOST: apex_ok, www: to_apex}))
+        self.assertTrue(stage_probes_pass("public", {HOST: apex_ok, www: {**to_apex, "status": 308}}))
+        self.assertFalse(stage_probes_pass("public", {HOST: apex_ok, www: {**to_apex, "status": 302}}))
+        self.assertFalse(stage_probes_pass("public", {HOST: apex_ok, www: {**to_apex, "redirectHost": "elsewhere.example.com"}}))
+        self.assertFalse(stage_probes_pass("public", {HOST: apex_ok, www: {"status": 301, "accessBlocked": False}}))
+        self.assertFalse(stage_probes_pass("public", {HOST: {**to_apex, "redirectHost": www}, www: to_apex}))
+        self.assertFalse(stage_probes_pass("protected", {HOST: {"status": 302, "accessBlocked": True}, www: to_apex}))
+        public = {**evidence("public"), "hostnames": [HOST, www], "unauthenticatedProbes": {HOST: apex_ok, www: to_apex}}
+        self.assertTrue(has_stage_evidence([public], WORKLOAD, "public", HOST))
 
     def test_protected_evidence_needs_access_block_operator_confirmation_and_every_hostname(self) -> None:
         self.assertTrue(has_stage_evidence([evidence("protected")], WORKLOAD, "protected", HOST))
@@ -992,6 +1008,16 @@ class ActivateScriptTests(unittest.TestCase):
         code, result, applied = self.run_main(self.PUBLIC_ARGS, probe={"status": 403, "accessBlocked": True}, mode="public")
         self.assertEqual((2, []), (code, applied))
         self.assertEqual(PREVIOUS, result["final"])
+
+    def test_public_activation_accepts_www_redirecting_to_the_apex(self) -> None:
+        hosts = (HOST, "www." + HOST)
+        to_apex = {"status": 301, "accessBlocked": False, "redirectHost": HOST}
+        code, _, applied = self.run_main(self.PUBLIC_ARGS, probe=lambda url: to_apex if url.startswith("https://www.") else PUBLIC_PROBE, mode="public", hostnames=hosts)
+        self.assertEqual(0, code)
+        self.assertEqual([(WORKLOAD, "cloudflare-public", "argus-cloudflare-activate")], applied)
+        globals_ = runpy.run_path(str(ROOT / "scripts" / "argus-cloudflare-activate"))
+        self.assertEqual(to_apex, globals_["probe_answer"](301, {"Location": f"https://{HOST}/"}))
+        self.assertNotIn("redirectHost", globals_["probe_answer"](301, {"Location": f"http://{HOST}/"}))
 
     def test_probe_waits_for_the_restarted_tunnel_to_reconnect(self) -> None:
         # Regression: cloudflared restarts on reload and the edge answers 530 until the tunnel is back.

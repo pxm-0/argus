@@ -26,7 +26,7 @@ from argus_cloudflare_activation import (
     stop_cloudflared,
     write_evidence,
 )
-from argus_cloudflare_allowlist import IngressError, ingress_problems, probe_passes
+from argus_cloudflare_allowlist import IngressError, ingress_problems, stage_probes_pass
 from argus_common import NoRedirectHandler, audit, load_json, now, regenerate_dashboard, root
 from argus_state import StateError
 
@@ -49,15 +49,23 @@ def access_blocked(status: int, headers: Any) -> bool:
     return False
 
 
+def probe_answer(status: int, headers: Any) -> dict[str, Any]:
+    answer: dict[str, Any] = {"status": status, "accessBlocked": access_blocked(status, headers)}
+    location = urllib.parse.urlsplit(str(headers.get("Location", "")))
+    if status in {301, 308} and location.scheme == "https":
+        answer["redirectHost"] = location.hostname or ""
+    return answer
+
+
 def external_probe(url: str) -> dict[str, Any]:
     # Redirects are not followed, so an Access login redirect is seen as such.
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "argus-cloudflare-activation"})
     opener = urllib.request.build_opener(NoRedirectHandler)
     try:
         with opener.open(request, timeout=8) as response:
-            return {"status": response.status, "accessBlocked": access_blocked(response.status, response.headers)}
+            return probe_answer(response.status, response.headers)
     except urllib.error.HTTPError as exc:
-        return {"status": exc.code, "accessBlocked": access_blocked(exc.code, exc.headers or {})}
+        return probe_answer(exc.code, exc.headers or {})
     except (urllib.error.URLError, OSError) as exc:
         return {"status": "fail", "accessBlocked": False, "error": exc.__class__.__name__}
 
@@ -183,7 +191,7 @@ def main() -> int:
     evidence_path: Path | None = None
     if not reload_result["ok"]:
         failure = "cloudflared reload failed"
-    elif not all(probe_passes(args.mode, probe) for probe in probes.values()):
+    elif not stage_probes_pass(args.mode, probes):
         failure = f"unauthenticated probe did not match {args.mode} mode"
     elif args.mode == "protected" and not operator_confirms_authenticated(hostnames):
         failure = "operator did not confirm an authenticated 200 through Cloudflare Access"
