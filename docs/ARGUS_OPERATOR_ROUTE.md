@@ -63,13 +63,17 @@ step 4.
       Server config is optional until step 4: `/etc/argus/access.env`
       (root-owned, mode 0600) with `ARGUS_ACCESS_TEAM` (the team name before
       `.cloudflareaccess.com`), `ARGUS_ACCESS_AUD` (the application's audience
-      tag) and `ARGUS_ACCESS_OPERATOR` (the operator's email). Reinstall the API
-      unit and restart it to apply.
+      tag) and `ARGUS_ACCESS_OPERATOR` (the operator's email). Do not copy the
+      repository's API unit over the installed one, which carries local settings;
+      add a drop-in instead
+      (`/etc/systemd/system/argus-control-api.service.d/access.conf` holding
+      `[Service]` and `EnvironmentFile=-/etc/argus/access.env`), reload systemd and
+      restart the API.
 - [ ] 3. Read-only socket listener, generated next to the tailnet one. It runs
       the token check (`forward_auth`) in one `route` block ahead of both the
       static files and the API proxy; a non-2xx answer or an unreachable API
-      refuses. Of the API it proxies only `/api/dashboard-state`,
-      `/api/workloads`, `/api/metrics` and `/api/session`. The socket sits in its
+      refuses. Of the API it proxies only `/api/dashboard-state` and
+      `/api/metrics`; the dashboard never asks for a session here. The socket sits in its
       own directory, open only to the proxy and the connector (explicit group and
       mode), and the connector unit binds only that directory. The dashboard hides
       controls on this route. Verify: on the server, refused methods, and a static
@@ -87,13 +91,64 @@ other operators, other hostnames.
 Operator prerequisite: the Access identity must be the same email address as the
 owner entry the API already trusts, or step 2 needs an explicit mapping.
 
+## Installing the listener (step 3)
+
+Run on the server by the operator, after the step 3 pull request is merged.
+Nothing becomes reachable from outside: there is no ingress rule or DNS record
+until step 4.
+
+Regenerate the dashboard and the listener config:
+
+```bash
+cd /srv/argus && git pull --ff-only && python3 control-plane/dashboard/generate_dashboard.py && python3 scripts/argus-caddy-dashboard-plan
+```
+
+Add the listener. The previous `Caddyfile` comes back if the new one does not
+validate or reload, so a later restart of the proxy cannot fail on it:
+
+```bash
+cd /srv/argus && sudo bash -euo pipefail <<'EOF'
+install -d -o caddy -g cloudflared -m 2750 /var/lib/argus/operator-ingress
+backup="/etc/caddy/Caddyfile.backup.$(date +%Y%m%d-%H%M%S)"
+cp /etc/caddy/Caddyfile "$backup"
+install -m 0644 caddy/operator.Caddyfile /etc/caddy/ArgusOperator.Caddyfile
+grep -qx 'import ArgusOperator.Caddyfile' /etc/caddy/Caddyfile ||
+  printf '\nimport ArgusOperator.Caddyfile\n' >>/etc/caddy/Caddyfile
+if ! { caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile && systemctl reload caddy; }; then
+  cp "$backup" /etc/caddy/Caddyfile
+  echo 'FAILED: previous Caddyfile restored' >&2
+  exit 1
+fi
+EOF
+```
+
+Let the connector see the socket, with a drop-in so the installed unit is not
+overwritten. The restart drops the public routes briefly:
+
+```bash
+sudo install -d /etc/systemd/system/cloudflared.service.d && printf '[Service]\nBindReadOnlyPaths=-/var/lib/argus/operator-ingress\n' | sudo tee /etc/systemd/system/cloudflared.service.d/operator.conf && sudo systemctl daemon-reload && sudo systemctl restart cloudflared && systemctl is-active cloudflared
+```
+
+Check (expected: `403`, `403`, `405`, `200`, and a socket owned
+`caddy:cloudflared` with mode `660`):
+
+```bash
+S=/var/lib/argus/operator-ingress/dashboard.sock
+sudo curl -s -o /dev/null -w '%{http_code}\n' --unix-socket $S http://argus.nodens.dev/
+sudo curl -s -o /dev/null -w '%{http_code}\n' --unix-socket $S http://argus.nodens.dev/api/dashboard-state
+sudo curl -s -o /dev/null -w '%{http_code}\n' --unix-socket $S -X POST http://argus.nodens.dev/
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8088/
+sudo stat -c '%U:%G %a' $S
+```
+
 ## Rollback
 
 Each of the first two steps alone stops traffic.
 
 1. Remove the `argus.nodens.dev` ingress rule by hand, validate, and restart the
    connector (public routes drop briefly).
-2. Remove the read-only listener and reload the proxy.
+2. Remove the `import ArgusOperator.Caddyfile` line (before or together with the
+   imported file, never after), validate, and reload the proxy.
 3. Remove the DNS record and the Access application.
 4. Revert the operator route and rule changes through a pull request.
 

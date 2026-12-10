@@ -45,6 +45,36 @@ http://:{port} {{
 """
 
 
+def render_operator(routes: dict[str, Any]) -> str:
+    """D034: the read-only listener. Only the tunnel connector can open its socket."""
+    api = routes["api"]
+    if api.get("bind") != "127.0.0.1" or bool(api.get("public")):
+        fail("control API must remain private at 127.0.0.1")
+    upstream = f'{api["bind"]}:{api["port"]}'
+    return f"""# D034 read-only operator route. The socket directory is owned caddy:cloudflared, mode 2750.
+# Order matters: refuse writes, drop client credentials, check the Access token, then serve.
+http://argus.nodens.dev {{
+\tbind unix//var/lib/argus/operator-ingress/dashboard.sock|0660
+\troot * /srv/argus/control-plane/dashboard/public
+\theader Cache-Control no-store
+\troute {{
+\t\t@write not method GET HEAD
+\t\trespond @write 405
+\t\trequest_header -X-Argus-*
+\t\trequest_header -Tailscale-*
+\t\trequest_header -Cookie
+\t\tforward_auth {upstream} {{
+\t\t\turi /api/access/verify
+\t\t}}
+\t\t@state path /api/dashboard-state /api/metrics
+\t\treverse_proxy @state {upstream}
+\t\trespond /api/* 404
+\t\tfile_server
+\t}}
+}}
+"""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate the private Argus dashboard Caddy route.")
     parser.add_argument("--json", action="store_true", help="Print route metadata as JSON.")
@@ -54,9 +84,12 @@ def main() -> int:
     output = root() / "caddy" / "dashboard.Caddyfile"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(content)
+    operator_output = output.with_name("operator.Caddyfile")
+    operator_output.write_text(render_operator(routes))
     payload = {
         "ok": True,
         "generated": str(output),
+        "operatorGenerated": str(operator_output),
         "bind": "127.0.0.1",
         "port": routes["dashboard"]["port"],
         "apiProxy": f'{routes["api"]["bind"]}:{routes["api"]["port"]}',
@@ -68,6 +101,7 @@ def main() -> int:
         print("Private Caddy Dashboard Route")
         print("")
         print(f"Generated: {output}")
+        print(f"Operator route (D034, install steps in docs/ARGUS_OPERATOR_ROUTE.md): {operator_output}")
         print(f"Bind: {payload['bind']}:{payload['port']}")
         print(f"API proxy: {payload['apiProxy']}")
         print("")
