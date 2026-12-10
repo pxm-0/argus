@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import urllib.error
 import urllib.parse
@@ -13,6 +14,7 @@ from typing import Any
 
 from argus_admission import evaluate_current
 from argus_cloudflare_activation import (
+    DEFAULT_CONFIG_PATH,
     MODES,
     activation_plan,
     catch_all_config,
@@ -26,7 +28,16 @@ from argus_cloudflare_activation import (
     stop_cloudflared,
     write_evidence,
 )
-from argus_cloudflare_allowlist import IngressError, ingress_problems, stage_probes_pass
+from argus_cloudflare_allowlist import (
+    OPERATOR_HOSTNAME,
+    OPERATOR_SERVICE,
+    IngressError,
+    cloudflare_provider,
+    ingress_problems,
+    operator_route_declared,
+    provider_ready,
+    stage_probes_pass,
+)
 from argus_common import NoRedirectHandler, audit, load_json, now, regenerate_dashboard, root
 from argus_state import StateError
 
@@ -126,7 +137,68 @@ def apply_stage(workload_id: str, state: str, evidence: dict[str, Any]) -> tuple
         return f"activation evidence not written: {exc.__class__.__name__}", None
 
 
+def socket_ready() -> bool:
+    return Path(OPERATOR_SERVICE.removeprefix("unix:")).is_socket()
+
+
+def operator_route(action: str) -> int:
+    """D034: add or remove the operator route's one ingress rule. Enabling is kept only behind Access."""
+    exposure = load_json("exposure.json")
+    enable = action == "enable"
+    if enable:
+        if not operator_route_declared(exposure) or not provider_ready(exposure):
+            return refuse("operator-route", "operator route is not declared or the Cloudflare provider is not ready")
+        if not socket_ready():
+            return refuse("operator-route", "the read-only listener socket is missing; install step 3 first")
+    config_path = Path(str(cloudflare_provider(exposure).get("activationConfigPath") or DEFAULT_CONFIG_PATH))
+    hosts = (OPERATOR_HOSTNAME,)
+    try:
+        previous = config_path.read_text(encoding="utf-8")
+        config_text = config_with_hostnames(previous, hosts, hosts if enable else (), OPERATOR_SERVICE)
+    except (OSError, IngressError) as exc:
+        return refuse("operator-route", "existing cloudflared config is unusable", error=exc.__class__.__name__)
+    if enable:
+        problems = ingress_problems(config_text, exposure)
+        if problems:
+            return refuse("operator-route", "ingress would exceed the allowlist", problems=problems)
+    validation = install_config(config_path, config_text)
+    if not validation["ok"]:
+        return refuse("operator-route", "ingress validation failed", validation=validation)
+    probe: dict[str, Any] = {}
+    # A dropped SSH session must run the same cleanup as Ctrl-C.
+    handlers = {signum: signal.signal(signum, signal.default_int_handler) for signum in (signal.SIGHUP, signal.SIGTERM)}
+    try:
+        reload_result = reload_cloudflared()
+        failure = "" if reload_result["ok"] else "cloudflared reload failed"
+        if enable and not failure:
+            probe = settled_probe(f"https://{OPERATOR_HOSTNAME}")
+            if not probe.get("accessBlocked"):
+                failure = "Cloudflare Access did not refuse an unauthenticated request"
+            elif not operator_confirms_authenticated(hosts):
+                failure = "operator did not confirm an authenticated 200 through Cloudflare Access"
+    except KeyboardInterrupt:
+        reload_result, failure = {"ok": False}, "interrupted"
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+    if failure:
+        # Never restore a config that holds the rule: a failed re-enable or disable must end with it gone.
+        without_rule = config_with_hostnames(previous, hosts, (), OPERATOR_SERVICE)
+        cut = cut_back(config_path, without_rule, no_reload=False)
+        if not cut["trafficCut"]:
+            failure += "; ALERT: traffic not cut, stop the cloudflared service now"
+        return refuse("operator-route", failure, reload=reload_result, probe=probe, cut=cut)
+    audit(f"cloudflare.operator-route.{action}", "operator-route", "ok", hostname=OPERATOR_HOSTNAME)
+    print(json.dumps({"ok": True, "action": action, "hostname": OPERATOR_HOSTNAME, "probe": probe}, indent=2, sort_keys=True))
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["operator-route"]:
+        if sys.argv[2:] not in (["enable"], ["disable"]):
+            print("usage: argus-cloudflare-activate operator-route {enable|disable}", file=sys.stderr)
+            return 2
+        return operator_route(sys.argv[2])
     parser = argparse.ArgumentParser(description="Activate an allowlisted Cloudflare named-tunnel route (D027).")
     parser.add_argument("workload_id")
     parser.add_argument("--mode", required=True, choices=sorted(MODES), help="protected first; public only after protected evidence.")

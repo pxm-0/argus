@@ -22,9 +22,18 @@ class AllowlistError(ValueError):
     """The exposure config does not hold a well-formed publicAllowlist."""
 
 
+# D034: the one Access-only operator route. Fixed here so config can switch it on but never repoint it.
+OPERATOR_HOSTNAME = "argus.nodens.dev"
+OPERATOR_SERVICE = "unix:/var/lib/argus/operator-ingress/dashboard.sock"
+
+
 def cloudflare_provider(exposure: dict[str, Any]) -> dict[str, Any]:
     provider = exposure.get("providers", {}).get("cloudflare", {})
     return provider if isinstance(provider, dict) else {}
+
+
+def operator_route_declared(exposure: dict[str, Any]) -> bool:
+    return cloudflare_provider(exposure).get("operatorRoute") == {"hostname": OPERATOR_HOSTNAME}
 
 
 def public_allowlist(exposure: dict[str, Any]) -> dict[str, tuple[str, ...]]:
@@ -47,6 +56,8 @@ def public_allowlist(exposure: dict[str, Any]) -> dict[str, tuple[str, ...]]:
         for hostname in hostnames:
             if not isinstance(hostname, str) or not HOSTNAME_PATTERN.match(hostname) or hostname.endswith(".invalid"):
                 raise AllowlistError(f"publicAllowlist hostname for {workload_id} is not an exact lowercase DNS name")
+            if hostname == OPERATOR_HOSTNAME:
+                raise AllowlistError("the operator route can never be public (D034)")
         result[workload_id] = tuple(hostnames)
     return result
 
@@ -150,6 +161,12 @@ def ingress_problems(
         if not hostname:
             problems.append("ingress has a rule without a hostname before the catch-all")
             continue
+        if hostname == OPERATOR_HOSTNAME and operator_route_declared(exposure):
+            if rule != {"hostname": OPERATOR_HOSTNAME, "service": OPERATOR_SERVICE}:
+                problems.append("operator route must serve exactly its own socket")
+            continue
+        if rule.get("service") == OPERATOR_SERVICE:
+            problems.append(f"only the operator route may use its socket: {hostname}")
         if host_to_workload is None:
             if hostname not in every_host:
                 problems.append(f"ingress hostname is not allowlisted: {hostname}")

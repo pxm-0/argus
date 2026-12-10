@@ -655,7 +655,9 @@ class SmokeGateTests(unittest.TestCase):
         self.assertEqual([], problems(config, catch_all))
         rules = 'ingress:\n  - hostname: "{}"\n    service: "unix:/x.sock"\n  - service: http_status:404\n'
         self.assertEqual([], problems(config, rules.format("nodens.dev")))
-        self.assertEqual(["ingress hostname is not allowlisted: argus.nodens.dev"], problems(config, rules.format("argus.nodens.dev")))
+        # D034 declares argus.nodens.dev as the operator route: any service but its own socket is refused.
+        self.assertEqual(["operator route must serve exactly its own socket"], problems(config, rules.format("argus.nodens.dev")))
+        self.assertEqual(["ingress hostname is not allowlisted: other.nodens.dev"], problems(config, rules.format("other.nodens.dev")))
 
     def test_cloudflared_unit_must_run_the_checked_config_without_a_token(self) -> None:
         problems = self.smoke_module.cloudflared_unit_problems

@@ -22,6 +22,9 @@
       "requireAccessPolicy": true,
       "configPath": "/srv/argus/cloudflare/planned-ingress.yml",
       "observedCloudflared": "installed",
+      "operatorRoute": {
+        "hostname": "argus.nodens.dev"
+      },
       "publicAllowlist": [
         {
           "workloadId": "nodens-production",

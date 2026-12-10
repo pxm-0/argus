@@ -69,7 +69,7 @@ step 4.
       (`/etc/systemd/system/argus-control-api.service.d/access.conf` holding
       `[Service]` and `EnvironmentFile=-/etc/argus/access.env`), reload systemd and
       restart the API.
-- [ ] 3. Read-only socket listener, generated next to the tailnet one. It runs
+- [x] 3. Read-only socket listener, generated next to the tailnet one. It runs
       the token check (`forward_auth`) in one `route` block ahead of both the
       static files and the API proxy; a non-2xx answer or an unreachable API
       refuses. Of the API it proxies only `/api/dashboard-state` and
@@ -97,7 +97,10 @@ Run on the server by the operator, after the step 3 pull request is merged.
 Nothing becomes reachable from outside: there is no ingress rule or DNS record
 until step 4.
 
-Regenerate the dashboard and the listener config:
+First install the merged commit as a release
+([root-owned release](RUNBOOKS/root-owned-release.md)); an older release would
+regenerate the dashboard without view-only mode. Then regenerate the dashboard
+and the listener config:
 
 ```bash
 cd /srv/argus && git pull --ff-only && python3 control-plane/dashboard/generate_dashboard.py && python3 scripts/argus-caddy-dashboard-plan
@@ -141,12 +144,49 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8088/
 sudo stat -c '%U:%G %a' $S
 ```
 
+## Turning on the route (step 4)
+
+In this order, after the step 4 pull request is merged and installed as a
+release. Until the last command, `argus.nodens.dev` only reaches the tunnel's 404.
+
+1. **Access application** (Cloudflare Zero Trust, Access, Applications, add a
+   self-hosted application): domain `argus.nodens.dev`; one Allow policy whose
+   only include is the operator's email address. Note the application's audience
+   (AUD) tag and the team name before `.cloudflareaccess.com`.
+2. **Server settings.** Put the three lines from step 2 above in
+   `/etc/argus/access.env`, add the drop-in and restart the API:
+
+   ```bash
+   sudo install -m 0600 -o root -g root /dev/null /etc/argus/access.env && sudoedit /etc/argus/access.env
+   ```
+
+   ```bash
+   sudo install -d /etc/systemd/system/argus-control-api.service.d && printf '[Service]\nEnvironmentFile=-/etc/argus/access.env\n' | sudo tee /etc/systemd/system/argus-control-api.service.d/access.conf && sudo systemctl daemon-reload && sudo systemctl restart argus-control-api
+   ```
+
+3. **DNS record** (Cloudflare, DNS): a proxied `CNAME` named `argus`, with the
+   same `<tunnel-id>.cfargotunnel.com` target as the existing `concordance`
+   record.
+4. **Ingress rule.** First bring the checkout up to date, so smoke and doctor
+   know the route. The command runs from the root-owned release, adds the rule,
+   requires Access to refuse an unauthenticated request, then asks you to confirm
+   you can open the dashboard. If either fails, or you interrupt it, it removes
+   the rule:
+
+   ```bash
+   git -C /srv/argus pull --ff-only && sudo /opt/argus/current/scripts/argus-cloudflare-activate operator-route enable
+   ```
+
+Turn it off with the same command and `disable`. Disable it before installing a
+release older than step 4, or workload activation will refuse the ingress.
+
 ## Rollback
 
 Each of the first two steps alone stops traffic.
 
-1. Remove the `argus.nodens.dev` ingress rule by hand, validate, and restart the
-   connector (public routes drop briefly).
+1. `sudo /opt/argus/current/scripts/argus-cloudflare-activate operator-route
+   disable` removes the ingress rule and restarts the connector (public routes
+   drop briefly).
 2. Remove the `import ArgusOperator.Caddyfile` line (before or together with the
    imported file, never after), validate, and reload the proxy.
 3. Remove the DNS record and the Access application.
