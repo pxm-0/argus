@@ -19,6 +19,8 @@ UMask=0077
 TemporaryFileSystem=/var/lib/argus:ro
 BindReadOnlyPaths=/var/lib/argus/managed-ingress/nodens-production
 BindReadOnlyPaths=/var/lib/argus/managed-ingress/concordance-archive
+# D034 read-only operator listener; "-" so the connector still starts before that directory exists.
+BindReadOnlyPaths=-/var/lib/argus/operator-ingress
 InaccessiblePaths=-/srv -/etc/argus -/root -/run/docker.sock -/var/run/docker.sock -/run/user
 NoNewPrivileges=true
 PrivateTmp=true

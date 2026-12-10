@@ -21,6 +21,7 @@ SHELL_NETWORK_COMMAND = re.compile(r"(?m)(?:^|[;&|]\s*|\s)(?:curl|wget|nc|socat)
 DYNAMIC_IMPORTS = {"ctypes", "importlib"}
 GENERATED_PATHS = (
     "caddy/dashboard.Caddyfile",
+    "caddy/operator.Caddyfile",
     "cloudflare/planned-ingress.yml",
     "config/access.effective.json",  # D028 server overlay: ignored, never tracked
     "control-plane/dashboard/public/app.js",
