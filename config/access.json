@@ -87,7 +87,7 @@
       "lastError": ""
     },
     "concordance-archive": {
-      "desired": "tailnet",
+      "desired": "cloudflare-protected",
       "effective": "none",
       "urls": {
         "local": "",
