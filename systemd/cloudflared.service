@@ -15,9 +15,10 @@ ExecStart=/usr/bin/cloudflared --no-autoupdate --metrics 127.0.0.1:20241 --confi
 Restart=on-failure
 RestartSec=5s
 UMask=0077
-# The connector sees only the one production ingress; the rest of the Argus state is hidden.
+# The connector sees only the allowlisted public ingresses (D027, D032); the rest of the Argus state is hidden.
 TemporaryFileSystem=/var/lib/argus:ro
 BindReadOnlyPaths=/var/lib/argus/managed-ingress/nodens-production
+BindReadOnlyPaths=/var/lib/argus/managed-ingress/concordance-archive
 InaccessiblePaths=-/srv -/etc/argus -/root -/run/docker.sock -/var/run/docker.sock -/run/user
 NoNewPrivileges=true
 PrivateTmp=true
