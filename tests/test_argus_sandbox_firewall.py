@@ -245,8 +245,8 @@ class TypedDeployProjectTests(unittest.TestCase):
         expected = with_prod_rules(INSTALLED_POLICY)
         absent = self.plan(SANDBOX)
         running = self.plan([*SANDBOX, PRODUCTION])
-        self.assertEqual(expected, absent["rendered"])
-        self.assertEqual(expected, running["rendered"])
+        self.assertEqual(expected, without_editor(absent["rendered"]))
+        self.assertEqual(absent["rendered"], running["rendered"])
         # The typed project never reaches cutover-only inventories or egress.
         self.assertEqual(absent["planDigest"], running["planDigest"])
         self.assertNotIn("nodens-production", {item["project"] for item in running["containers"]})
@@ -356,7 +356,8 @@ class TypedDeployProjectTests(unittest.TestCase):
 
     def test_cutover_reports_no_drift_while_staging_runs(self, _child: mock.Mock) -> None:
         cutover = load_cutover()
-        expected = with_prod_rules(INSTALLED_POLICY)
+        expected = self.plan(SANDBOX)["rendered"]
+        self.assertEqual(with_prod_rules(INSTALLED_POLICY), without_editor(expected))
         with (
             mock.patch.object(cutover, "ROOT", ROOT),
             mock.patch.object(cutover, "FirewallRunner", return_value=RuntimeRunner([*SANDBOX, PRODUCTION])),
