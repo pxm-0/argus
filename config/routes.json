@@ -121,8 +121,8 @@
       "cloudflare": {
         "enabled": true,
         "hostname": "concordance.nodens.dev",
-        "mode": "protected",
-        "requiresAuth": true
+        "mode": "public",
+        "requiresAuth": false
       }
     },
     "concordance-editor": {
