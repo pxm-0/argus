@@ -1,6 +1,6 @@
 # Read-only operator route: threat model, plan and rollback
 
-Decision: [D034](ARGUS_V1_DECISIONS.md) (**proposed**, nothing is enabled). This
+Decision: [D034](ARGUS_V1_DECISIONS.md) (accepted, nothing is enabled yet). This
 document is public, so it describes controls and failure modes in general terms
 only: no addresses, ports, credentials or live weaknesses.
 

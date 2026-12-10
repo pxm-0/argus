@@ -10,6 +10,10 @@ reachable through Cloudflare are the entries in `cloudflare.publicAllowlist` in
 [NODENS_PUBLIC_ROUTE.md](NODENS_PUBLIC_ROUTE.md) and
 [CONCORDANCE_PUBLIC_ROUTE.md](CONCORDANCE_PUBLIC_ROUTE.md).
 
+[D034](ARGUS_V1_DECISIONS.md) adds one operator route outside that allowlist,
+never public: a read-only dashboard behind Access. It is not enabled yet; see
+[ARGUS_OPERATOR_ROUTE.md](ARGUS_OPERATOR_ROUTE.md).
+
 ## Standing Rules
 
 - Named tunnels only. Quick Tunnels (`allowQuickTunnels`) stay `false`.
@@ -17,7 +21,8 @@ reachable through Cloudflare are the entries in `cloudflare.publicAllowlist` in
 - Creating the tunnel and its DNS records are operator steps at Cloudflare;
   Argus never creates them.
 - Never expose the dashboard, the control API, PostgreSQL, the Docker socket or
-  host SSH. The control API still accepts only `none`, `local` and `tailnet`;
+  host SSH. The one exception is D034's read-only dashboard view behind Access.
+  The control API still accepts only `none`, `local` and `tailnet`;
   Cloudflare states are CLI-only.
 - Every ingress config ends in an `http_status:404` catch-all and names only
   allowlisted hostnames.

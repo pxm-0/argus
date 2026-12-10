@@ -357,7 +357,7 @@ In detail:
 
 ### D034: Show the dashboard, read-only, at argus.nodens.dev behind Cloudflare Access
 
-**Status:** Proposed 2026-12-11. Not accepted: it enables nothing until the operator accepts it, and each rollout step then lands through its own PR. Once accepted it partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and amends D027's "the dashboard and control API stay tailnet-only", for this read-only route only.
+**Status:** Accepted 2026-12-11 by the operator. Tracking: [#523](https://github.com/pxm-0/argus/issues/523), [#524](https://github.com/pxm-0/argus/issues/524), [#525](https://github.com/pxm-0/argus/issues/525), [#526](https://github.com/pxm-0/argus/issues/526). Accepting it enables nothing: each rollout step lands through its own PR. It partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and amends D027's "the dashboard and control API stay tailnet-only", for this read-only route only.
 
 **Decision:** The operator may view the Argus dashboard at `argus.nodens.dev` through the existing D027 named tunnel. It is never public and it cannot operate anything. In detail:
 

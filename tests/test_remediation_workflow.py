@@ -115,6 +115,18 @@ Acceptance summaries
             self.assertNotEqual(0, self.run_guard(body).returncode, wider)
         self.assertNotEqual(0, self.run_guard(approved.replace("- [x] No Tailscale Funnel was enabled.\n", "")).returncode)
 
+    D034_ROUTE = (
+        "- [x] Approved operator route under D034: read-only Argus dashboard at argus.nodens.dev behind "
+        "Cloudflare Access through the D027 named Cloudflare tunnel; never public; no other hostname or tunnel."
+    )
+
+    def test_guard_accepts_the_d034_operator_route_only_verbatim(self) -> None:
+        approved = self.without_exposure_boxes().replace("- [x] No router ports", self.D034_ROUTE + "\n- [x] No router ports")
+        self.assertEqual(0, self.run_guard(approved).returncode, self.run_guard(approved).stdout)
+        for old, wider in (("read-only Argus dashboard", "Argus dashboard and control API"), ("never public", "public")):
+            self.assertNotEqual(0, self.run_guard(approved.replace(old, wider)).returncode, wider)
+        self.assertNotEqual(0, self.run_guard(approved.replace("- [x] No router ports were opened.\n", "")).returncode)
+
     def test_current_documentation_has_distinct_paths(self) -> None:
         index = (ROOT / "docs" / "README.md").read_text()
         for heading in ("## Operator", "## Contributor", "## Architecture", "## Historical Record"):
