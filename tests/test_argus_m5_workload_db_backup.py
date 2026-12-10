@@ -70,7 +70,11 @@ class DatabaseBackupTest(unittest.TestCase):
 
     def test_every_database_workload_is_mapped_to_its_domain(self) -> None:
         self.assertEqual(
-            {"kadath": "personal-managed"},
+            {
+                "kadath": "personal-managed",
+                "concordance-editor": "personal-managed",
+                "concordance-editor-staging": "personal-sandbox",
+            },
             {name: spec["domain"] for name, spec in module.SPECS.items()},
         )
 
@@ -159,6 +163,34 @@ class DatabaseBackupTest(unittest.TestCase):
                 mock.patch.object(module.subprocess, "run", fake_run):
             module.backup("kadath")
         self.assertEqual([("kadath-live-postgres-1", "kadath", "kadath"), "dump", "verify"], order)
+
+    def test_bind_mounted_database_dumps_without_a_volume_check(self) -> None:
+        import unittest.mock as mock
+
+        def fake_run(command, **kwargs):
+            if "pg_dump" in command:
+                kwargs["stdout"].write(b"PGDMP")
+
+        def no_volume_check(*_):
+            raise AssertionError("bind-mounted database has no named volume")
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(module, "BACKUP_ROOT", Path(directory)), \
+                mock.patch.object(module.os, "geteuid", lambda: 0), \
+                mock.patch.object(module, "ensure_root_directory", lambda path: path.mkdir(parents=True, exist_ok=True)), \
+                mock.patch.object(module, "container_name", lambda _spec: "concordance-editor-postgres-1"), \
+                mock.patch.object(module, "credentials", lambda _spec, _container: ("archive", "archive")), \
+                mock.patch.object(module, "wait_for_database", lambda *_: None), \
+                mock.patch.object(module, "require_owned_volume", no_volume_check), \
+                mock.patch.object(module.subprocess, "run", fake_run):
+            self.assertTrue(module.backup("concordance-editor")["verified"])
+
+    def test_bind_mounted_database_refuses_ownership_actions(self) -> None:
+        import sys
+        import unittest.mock as mock
+        argv = ["argus-m5-workload-db-backup", "--workload", "concordance-editor", "--action", "repair-ownership"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(module.os, "geteuid", return_value=0):
+            with self.assertRaisesRegex(module.BackupError, "named database volumes"):
+                module.main()
 
     def test_postgres_identity_comes_from_the_exact_networkless_image(self) -> None:
         calls = []

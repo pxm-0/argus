@@ -129,6 +129,26 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now argus-workload-db-backup@kadath.timer
 ```
 
+### Concordance editor
+
+`concordance-editor` and `concordance-editor-staging` keep Postgres on a host
+bind directory, so the ownership actions do not apply. Drafts, reviews and
+accounts are in the database; build artifacts are reproducible and not dumped.
+
+Restore drill into a scratch database, never over the live one (staging shown;
+run the same against prod after its first dump):
+
+```bash
+sudo ./scripts/argus-m5-workload-db-backup --workload concordance-editor-staging
+dump=$(sudo sh -c 'ls -t /var/backups/argus-m5-workload-db/concordance-editor-staging/*.dump | head -1')
+d="sudo runuser -u argus-personal-sandbox -- docker --host unix:///var/lib/argus/personal-sandbox/docker.sock"
+c=concordance-editor-staging-postgres-1
+$d exec $c createdb -U archive restore_check
+sudo cat "$dump" | $d exec -i $c pg_restore --exit-on-error --no-owner -U archive -d restore_check
+$d exec $c psql -U archive -d restore_check -Atc "select count(*) from drafts"
+$d exec $c dropdb -U archive restore_check
+```
+
 ### Host-cluster databases (yog-sothoth)
 
 yog-sothoth's three databases (`yogsoth_identity`, `yogsoth_project_a`,

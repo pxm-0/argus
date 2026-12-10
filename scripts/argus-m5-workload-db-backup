@@ -32,6 +32,19 @@ SPECS = {
         "project": "kadath-live",
         "service": "postgres",
     },
+    # Postgres on a host bind directory, not a named volume: no ownership actions.
+    "concordance-editor": {
+        "domain": "personal-managed",
+        "project": "concordance-editor",
+        "service": "postgres",
+        "bind": True,
+    },
+    "concordance-editor-staging": {
+        "domain": "personal-sandbox",
+        "project": "concordance-editor-staging",
+        "service": "postgres",
+        "bind": True,
+    },
 }
 # Workloads whose databases live in the host's own PostgreSQL cluster, not a
 # sandbox container: part name -> database. yog-sothoth is still quarantined
@@ -734,7 +747,8 @@ def backup(workload: str, recipient_file: Path | None = None) -> dict:
     role, database = credentials(spec, container)
     # The lookup includes stopped containers, so after a boot this one may not accept pg_dump yet.
     wait_for_database(spec, container, role, database)
-    require_owned_volume(workload, container)
+    if not spec.get("bind"):
+        require_owned_volume(workload, container)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     artifact = directory / f"{workload}-{stamp}.dump"
     partial = directory / f".{artifact.name}.partial"
@@ -834,6 +848,8 @@ def main() -> int:
         raise BackupError("run with sudo")
     if arguments.workload in HOST_POSTGRES_SPECS and arguments.action != "backup":
         raise BackupError("ownership actions apply only to sandboxed database volumes")
+    if SPECS.get(arguments.workload, {}).get("bind") and arguments.action != "backup":
+        raise BackupError("ownership actions apply only to named database volumes")
     with acquire_workload_lock(arguments.workload):
         if arguments.workload in HOST_POSTGRES_SPECS:
             result = backup_host(arguments.workload, arguments.age_recipient_file)
