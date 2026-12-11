@@ -1,5 +1,5 @@
 [Unit]
-Description=Argus public showcase builder (D035)
+Description=Argus public view-only dashboard builder (D035)
 After=network.target
 
 [Service]

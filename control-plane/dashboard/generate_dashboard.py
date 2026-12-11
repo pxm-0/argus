@@ -1021,9 +1021,10 @@ function renderSystem() {
   systemFactsEl.innerHTML = [
     ["Tailscale Funnel", `${funnel.observedEnabled ? "On" : "Off"} · ${funnel.allowedInP0 ? "allowed" : "not allowed"} in P0`, funnel.observedEnabled ? "bad" : ""],
     ["Cloudflare provider", exposure.cloudflare?.enabled ? "Enabled by policy" : "Disabled", exposure.cloudflare?.enabled ? "warn" : "", exposure.cloudflare?.configPath],
-    ["Dashboard", route.url || "-", ""],
-    ["API", `${api.bind || "127.0.0.1"}:${api.port || "8099"}`, ""],
-    ["Backups", `${backupPlans} of ${workloads.length} workloads have a backup plan`, "", "/srv/argus/runtime/backups"],
+    // D035: the public view carries no addresses or paths.
+    ["Dashboard", state?.publicView ? "Public, view only" : route.url || "-", ""],
+    ["API", state?.publicView ? "Private (tailnet only)" : `${api.bind || "127.0.0.1"}:${api.port || "8099"}`, ""],
+    ["Backups", `${backupPlans} of ${workloads.length} workloads have a backup plan`, "", state?.publicView ? "" : "/srv/argus/runtime/backups"],
     ["Monitor refresh", `${monitoring.refreshSeconds || 3}s`, ""]
   ].map(([label, value, tone, path]) => `<div${tone ? ` data-tone="${tone}"` : ""}><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}${path ? `<code>${escapeHtml(path)}</code>` : ""}</dd></div>`).join("");
 }
@@ -1118,7 +1119,7 @@ function stateRefreshPaused() {
 
 function renderStateAge() {
   const generatedAt = state?.generatedAt;
-  const freshness = freshnessPresentation(generatedAt, STATE_STALE_SECONDS);
+  const freshness = freshnessPresentation(generatedAt, state?.publicView ? PUBLIC_STATE_STALE_SECONDS : STATE_STALE_SECONDS);
   const paused = state && stateRefreshPaused() ? " · Auto-refresh paused" : "";
   const [label, tone, detail] = stateLoadFailed
     ? ["Unavailable", "bad", state ? `Refresh failed · showing state ${generatedAt ? `as of ${operationTime(generatedAt)} (${freshness.age})` : "of unknown age"}` : "No dashboard state loaded"]
@@ -1759,8 +1760,8 @@ async function restoreOperatorSession() {
     await loadDashboardState();
   }
 }
-// D034: the Access hostname is view-only; its listener has no sessions, so never ask for one.
-if (location.hostname === "argus.nodens.dev") {
+// D034/D035: the Cloudflare hostnames are view-only; their listeners have no sessions, so never ask for one.
+if (["argus.nodens.dev", "ops.nodens.dev"].includes(location.hostname)) {
   document.documentElement.dataset.readOnly = "true";
   document.querySelector(".private-state span").textContent = "View only";
   void loadDashboardState();

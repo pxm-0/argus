@@ -1,9 +1,10 @@
-"""D035: build the public Argus showcase as a static, checksum-verified artifact.
+"""D035: publish the Argus dashboard, view-only, with a sanitised copy of its state.
 
-The projection copies named fields only. Its inputs are the reviewed showcase config
-(`config/argus/public-showcase.json`), the D027/D032 public allowlist and the alert
-evaluator's state. A disclosure scanner checks every output file, raw and decoded,
-and a failed scan publishes nothing and keeps the current artifact.
+The public route serves the real dashboard files next to two generated data files:
+`dashboard-state.json` and `metrics.json`. Both are built field by field from an
+allowlist, never by copying whole objects, and a disclosure scanner checks them,
+raw and decoded, before anything is published. A refused build publishes nothing
+and keeps the current artifact. Nothing here talks to the network.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -25,40 +27,38 @@ from typing import Any
 
 
 class ShowcaseError(ValueError):
-    """The showcase input or output is unsafe; nothing is published."""
+    """The input or output is unsafe; nothing is published."""
 
 
-ROOT_KEYS = {"schemaVersion", "title", "tagline", "summary", "highlights", "services"}
-SERVICE_KEYS = {"workloadId", "name", "summary", "link"}
-ARTIFACT_FILES = ("index.html", "showcase.json", "style.css")
-STATUSES = ("operational", "degraded", "down", "unknown")
-OVERALL_LABELS = {
-    "operational": "All systems operational",
-    "degraded": "Some services degraded",
-    "down": "Partial outage",
-    "unknown": "Status unavailable",
-}
-STALE_SECONDS = 30 * 60
-ROUND_SECONDS = 15 * 60
+# Dashboard files copied as they are: code and icons from the reviewed generator, no runtime data.
+UI_FILES = (
+    "index.html", "app.js", "style.css", "favicon.svg", "favicon-16.png", "favicon-32.png",
+    "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "manifest.webmanifest",
+)
+DATA_FILES = ("dashboard-state.json", "metrics.json")
+ARTIFACT_FILES = UI_FILES + DATA_FILES
 KEEP_ARTIFACTS = 5
-MAX_TEXT = 280
+STALE_SECONDS = 30 * 60
+ROUND_SECONDS = 60
+MAX_TEXT = 200
 
 DENIED_PATTERNS = (
-    re.compile(r"\b(?:localhost|docker\.sock|tailscale|tailnet|cloudflare|cfargotunnel|oreochiserver|caddy)\b", re.I),
-    re.compile(r"\b(?:https?|wss?)://", re.I),
-    re.compile(r"(?:^|[^\w<])/(?:[\w.-]+/)+"),
     re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"),
-    re.compile(r"\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{0,4}\b", re.I),
-    re.compile(r"[\w.-]\.(?:ts\.net|internal|local|lan|home\.arpa)\b", re.I),
-    re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}:\d{2,5}\b", re.I),
-    re.compile(r"\b(?:sessions?|operations?|topology|audit|backups?|tokens?|passwords?|secrets?|credentials?|cookies?)\b", re.I),
+    re.compile(r"(?<![\w:])(?=[0-9a-f:]*[a-f])(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}(?![\w:])|[0-9a-f]{0,4}::[0-9a-f]{0,4}", re.I),
+    re.compile(r"[\w-]\.(?:ts\.net|internal|local|lan|home\.arpa|cfargotunnel\.com)\b", re.I),
+    re.compile(r"\b(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|localhost):\d{2,5}\b", re.I),
+    re.compile(r"(?:^|[^\w<])/(?:[\w.-]+/)+"),
+    re.compile(r"(?:^|[\s\"'=])/(?:srv|home|etc|var|opt|root|run|tmp|usr|mnt)\b"),
+    re.compile(r"\b(?:https?|wss?|ssh|file)://", re.I),
+    re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),
+    re.compile(r"\b(?:localhost|docker\.sock|tailscale0)\b", re.I),
     re.compile(r"\b(?:sk|ghp|gho|glpat|xox[abp])[-_][A-Za-z0-9_-]{8,}", re.I),
-    re.compile(r"\b(?:fetch|XMLHttpRequest|EventSource|WebSocket)\s*\(", re.I),
-    re.compile(r"sourceMappingURL", re.I),
+    re.compile(r"-----BEGIN [A-Z ]+-----"),
 )
 BASE64_RUN = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 PERCENT_RUN = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
-SERVICE_LINK = re.compile(r"^https://([a-z0-9.-]+)/$")
+SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+SAFE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
 
 
 def repo_root() -> Path:
@@ -66,175 +66,232 @@ def repo_root() -> Path:
     return Path(override).expanduser().resolve() if override else Path(__file__).resolve().parents[1]
 
 
-def _load(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ShowcaseError(f"cannot read {path.name}") from exc
+# Field helpers: each returns a safe value or a neutral default, never the raw input.
+
+def _id(value: Any) -> str:
+    return value if isinstance(value, str) and SAFE_ID.match(value) else ""
 
 
-def _text(value: Any, field: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > MAX_TEXT or value != value.strip():
-        raise ShowcaseError(f"{field} must be trimmed text of 1 to {MAX_TEXT} characters")
-    return value
+def _enum(value: Any, allowed: set[str], default: str) -> str:
+    return value if isinstance(value, str) and value in allowed else default
 
 
-def public_hostnames(exposure: dict[str, Any]) -> dict[str, set[str]]:
-    """Workload id -> its public hostnames, from the D027/D032 allowlist only."""
+def _word(value: Any) -> str:
+    """A short state word such as `tailnet` or `migrated`."""
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,40}", value) else ""
+
+
+def _text(value: Any) -> str:
+    """Human text (names, descriptions); dropped when it looks private."""
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT:
+        return ""
+    return "" if any(pattern.search(value) for pattern in DENIED_PATTERNS) else value.strip()
+
+
+def _time(value: Any) -> str:
+    return value if isinstance(value, str) and SAFE_TIME.match(value) else ""
+
+
+def _bool(value: Any) -> bool:
+    return value is True
+
+
+def _number(value: Any) -> float | int | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def public_hostnames(exposure: dict[str, Any]) -> set[str]:
     rows = exposure.get("providers", {}).get("cloudflare", {}).get("publicAllowlist", [])
-    return {str(row["workloadId"]): {str(name) for name in row.get("hostnames", [])} for row in rows if isinstance(row, dict)}
+    return {str(name) for row in rows if isinstance(row, dict) for name in row.get("hostnames", [])}
 
 
-def validate_config(config: Any, allowlist: dict[str, set[str]]) -> dict[str, Any]:
-    if not isinstance(config, dict) or set(config) != ROOT_KEYS or config["schemaVersion"] != 1:
-        raise ShowcaseError("showcase config must have exactly the documented keys and schemaVersion 1")
-    highlights = config["highlights"]
-    services = config["services"]
-    if not isinstance(highlights, list) or not 1 <= len(highlights) <= 8:
-        raise ShowcaseError("highlights must list one to eight items")
-    if not isinstance(services, list) or len(services) > 12:
-        raise ShowcaseError("services must list at most twelve items")
-    clean_services = []
-    seen: set[str] = set()
-    for service in services:
-        if not isinstance(service, dict) or set(service) != SERVICE_KEYS:
-            raise ShowcaseError("each service must have exactly workloadId, name, summary and link")
-        workload = service["workloadId"]
-        if workload not in allowlist or workload in seen:
-            raise ShowcaseError("a showcased service must be a D027/D032 public workload, listed once")
-        seen.add(workload)
-        link = service["link"]
-        match = SERVICE_LINK.match(link) if isinstance(link, str) else None
-        if match is None or match.group(1) not in allowlist[workload]:
-            raise ShowcaseError("a service link must be https://<that workload's public hostname>/")
-        clean_services.append({
-            "workloadId": workload,
-            "name": _text(service["name"], "service name"),
-            "summary": _text(service["summary"], "service summary"),
-            "link": link,
-        })
-    return {
-        "title": _text(config["title"], "title"),
-        "tagline": _text(config["tagline"], "tagline"),
-        "summary": _text(config["summary"], "summary"),
-        "highlights": [_text(item, "highlight") for item in highlights],
-        "services": clean_services,
-    }
-
-
-def _parse_time(value: Any) -> float | None:
+def health_alerts(alerts: Any, now: float) -> tuple[dict[str, str] | None, list[dict[str, Any]], str]:
+    """Workload -> severity of its `health:` alert, plus sanitised alert rows. None when the evaluator is silent or stale."""
+    if not isinstance(alerts, dict) or not isinstance(alerts.get("alerts"), list):
+        return None, [], ""
+    generated = _time(alerts.get("generatedAt"))
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(generated.replace("Z", "+00:00")).timestamp() if generated else None
     except ValueError:
-        return None
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)).timestamp()
+        stamp = None
+    if stamp is None or now - stamp > STALE_SECONDS or stamp > now + 300:
+        return None, [], ""
+    health: dict[str, str] = {}
+    rows = []
+    for row in alerts["alerts"]:
+        if not isinstance(row, dict):
+            continue
+        kind, _, subject = str(row.get("id", "")).partition(":")
+        severity = _enum(row.get("severity"), {"page", "warn", "info"}, "warn")
+        if kind == "health" and _id(subject):
+            health[subject] = severity
+        # Only the alert kind is public: subjects can be mount points, unit or container names.
+        rows.append({"id": _word(kind) or "alert", "severity": severity, "since": _time(row.get("since"))})
+    return health, rows, generated
 
 
-def service_statuses(workloads: list[str], alerts: Any, now: float) -> tuple[dict[str, str], float | None]:
-    """Coarse status per workload from `health:<id>` alerts; unknown when the evaluator is silent or stale."""
-    generated = _parse_time(alerts.get("generatedAt")) if isinstance(alerts, dict) else None
-    rows = alerts.get("alerts") if isinstance(alerts, dict) else None
-    if generated is None or not isinstance(rows, list) or now - generated > STALE_SECONDS or generated > now + 300:
-        return {workload: "unknown" for workload in workloads}, None
-    severity = {
-        str(row.get("id", ""))[len("health:"):]: str(row.get("severity", ""))
-        for row in rows
-        if isinstance(row, dict) and str(row.get("id", "")).startswith("health:")
+def sanitise_workload(item: dict[str, Any], health: dict[str, str] | None, public: set[str], observed_at: str = "") -> dict[str, Any]:
+    workload = _id(item.get("id"))
+    access = item.get("access") or {}
+    routes = item.get("routes") or {}
+    cloudflare = routes.get("cloudflare") or {}
+    hostname = cloudflare.get("hostname")
+    public_mode = cloudflare.get("mode") == "public" and hostname in public
+    observed = health is not None and _bool((item.get("health") or {}).get("enabled"))
+    last_event = item.get("lastAuditEvent") or {}
+    return {
+        "id": workload,
+        "name": _text(item.get("name")) or workload,
+        "description": _text(item.get("description")),
+        "kind": _word(item.get("kind")),
+        "lifecycle": _word(item.get("lifecycle")),
+        "promotesTo": _id(item.get("promotesTo")),
+        "access": {"desired": _word(access.get("desired")), "effective": _word(access.get("effective"))},
+        "privacy": {"privacy": _word((item.get("privacy") or {}).get("privacy"))},
+        "routes": {
+            "cloudflare": {"enabled": public_mode, "mode": "public" if public_mode else "disabled", "hostname": hostname if public_mode else ""},
+            "tailnet": {"enabled": _bool((routes.get("tailnet") or {}).get("enabled"))},
+        },
+        # Health comes from the alert evaluator's probes: ok unless the workload has an open health alert.
+        "health": {"enabled": observed, "ok": (workload not in health) if observed and health is not None else None, "lastObservedAt": observed_at if observed else ""},
+        "backup": {"status": _word((item.get("backup") or {}).get("status"))},
+        "migration": {"status": _word((item.get("migration") or {}).get("status"))},
+        "actions": {},
+        "lastAuditEvent": {
+            "timestamp": _time(last_event.get("timestamp")),
+            "action": _word(last_event.get("action")),
+            "result": _word(last_event.get("result")),
+        } if last_event else {},
     }
-    statuses = {}
-    for workload in workloads:
-        level = severity.get(workload)
-        statuses[workload] = "operational" if level is None else "down" if level == "page" else "degraded"
-    return statuses, generated
 
 
-def overall_status(statuses: list[str]) -> str:
-    if not statuses:
-        return "operational"
-    for level in ("down", "unknown", "degraded"):
-        if level in statuses:
-            return level
-    return "operational"
+TOPOLOGY_NODE_WORDS = ("kind", "admission", "classificationStatus", "controlMode", "declaredAccess", "effectiveAccess", "realm", "stage", "trustDomain", "zone")
 
 
-def rounded_utc(timestamp: float) -> str:
-    stamp = int(timestamp) - int(timestamp) % ROUND_SECONDS
-    return datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-
-
-def project(config: dict[str, Any], alerts: Any, now: float) -> dict[str, Any]:
-    """The public document: named fields only. Workload ids never leave this function."""
-    workloads = [service["workloadId"] for service in config["services"]]
-    statuses, generated = service_statuses(workloads, alerts, now)
-    services = [
-        {"name": service["name"], "summary": service["summary"], "link": service["link"], "status": statuses[service["workloadId"]]}
-        for service in config["services"]
+def sanitise_topology(topology: Any, agents: dict[str, bool] | None = None) -> dict[str, Any]:
+    if not isinstance(topology, dict):
+        return {"schemaVersion": 1, "readOnly": True, "nodes": [], "edges": [], "domains": [], "summary": {}}
+    nodes = []
+    for node in topology.get("nodes", []):
+        if not isinstance(node, dict) or not _id(node.get("id")):
+            continue
+        clean = {"id": _id(node["id"]), **{key: _word(node.get(key)) for key in TOPOLOGY_NODE_WORDS if key in node}}
+        # The host's label is its machine name; workloads and domains keep theirs.
+        clean["label"] = "Host" if node.get("kind") == "host" else (_text(node.get("label")) or clean["id"])
+        clean["drift"] = _bool(node.get("drift"))
+        if node.get("kind") == "workload" and agents is not None:
+            clean["agentAvailable"] = agents.get(clean.get("trustDomain", ""), False)
+        nodes.append(clean)
+    edges = [
+        {"source": _id(edge.get("source")), "target": _id(edge.get("target")), "meaning": _word(edge.get("meaning"))}
+        for edge in topology.get("edges", [])
+        if isinstance(edge, dict) and _id(edge.get("source")) and _id(edge.get("target"))
     ]
-    overall = overall_status([item["status"] for item in services])
+    domains = [
+        {
+            "id": _id(domain.get("id")),
+            "kind": _word(domain.get("kind")),
+            "role": _word(domain.get("role")) or None,
+            "state": _word(domain.get("state")),
+            "workloadIds": [_id(item) for item in domain.get("workloadIds", []) if _id(item)],
+        }
+        for domain in topology.get("domains", [])
+        if isinstance(domain, dict) and _id(domain.get("id"))
+    ]
+    summary = topology.get("summary") or {}
     return {
         "schemaVersion": 1,
-        "title": config["title"],
-        "tagline": config["tagline"],
-        "summary": config["summary"],
-        "highlights": list(config["highlights"]),
-        "overall": overall,
-        "services": services,
-        "updated": rounded_utc(generated if generated is not None else now),
+        "readOnly": True,
+        "nodes": nodes,
+        "edges": edges,
+        "domains": domains,
+        "edgeMeanings": [_word(item) for item in topology.get("edgeMeanings", []) if _word(item)],
+        "summary": {
+            **{key: _number(summary.get(key)) for key in ("accessDrift", "knownResources", "unresolvedClassifications") if _number(summary.get(key)) is not None},
+            **({"domainAgentsAvailable": sum(agents.values())} if agents is not None else {}),
+        },
     }
 
 
-STYLE = """\
-:root{color-scheme:dark;--bg:#0b0d12;--panel:#12151d;--line:#232836;--text:#e8ebf2;--muted:#9aa3b5;
---ok:#3ecf8e;--warn:#f5b84a;--bad:#f06a6a;--unk:#7d8597;--accent:#8ab4ff}
-*{box-sizing:border-box}
-body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#1a2033 0,var(--bg) 60%);color:var(--text);
-font:16px/1.6 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh}
-main{max-width:820px;margin:0 auto;padding:4.5rem 1.5rem 3rem}
-.eyebrow{letter-spacing:.18em;text-transform:uppercase;font-size:.75rem;color:var(--accent);margin:0 0 .75rem}
-h1{font-size:clamp(2.4rem,6vw,3.4rem);line-height:1.05;margin:0 0 .75rem;letter-spacing:-.02em}
-.tagline{font-size:1.25rem;color:var(--text);margin:0 0 1rem}
-.summary{color:var(--muted);margin:0 0 2.5rem;max-width:62ch}
-.banner{display:flex;align-items:center;gap:.75rem;padding:1rem 1.25rem;border:1px solid var(--line);
-border-radius:14px;background:var(--panel);margin-bottom:2.5rem;font-weight:600}
-.dot{width:.7rem;height:.7rem;border-radius:50%;flex:none;background:var(--unk)}
-.operational .dot{background:var(--ok);box-shadow:0 0 0 4px rgba(62,207,142,.15)}
-.degraded .dot{background:var(--warn);box-shadow:0 0 0 4px rgba(245,184,74,.15)}
-.down .dot{background:var(--bad);box-shadow:0 0 0 4px rgba(240,106,106,.15)}
-h2{font-size:.8rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:2.5rem 0 1rem}
-ul.highlights{list-style:none;padding:0;margin:0;display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
-ul.highlights li{padding:1rem 1.1rem;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
-.services{display:grid;gap:.75rem}
-.service{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:1rem 1.25rem;
-border:1px solid var(--line);border-radius:12px;background:var(--panel)}
-.service a{color:var(--text);font-weight:600;text-decoration:none}
-.service a:hover{color:var(--accent)}
-.service p{margin:.15rem 0 0;color:var(--muted);font-size:.92rem}
-.pill{display:inline-flex;align-items:center;gap:.45rem;font-size:.85rem;color:var(--muted);white-space:nowrap}
-footer{margin-top:3rem;padding-top:1.25rem;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
-"""
+def sanitise_reconciliation(value: Any) -> dict[str, Any]:
+    value = value if isinstance(value, dict) else {}
+    coverage = value.get("coverage") or {}
+    return {
+        "schemaVersion": 1,
+        "status": _word(value.get("status")) or "empty",
+        "observationState": _word(value.get("observationState")),
+        "safeToMoveWorkloads": False,
+        "mutationAuthority": "none",
+        "coverage": {
+            "status": _word(coverage.get("status")),
+            "configuredSources": _number(coverage.get("configuredSources")) or 0,
+            "freshSources": _number(coverage.get("freshSources")) or 0,
+        },
+        "blockers": [{"code": _word(item.get("code"))} for item in value.get("blockers", []) if isinstance(item, dict) and _word(item.get("code"))],
+    }
 
 
-def render_html(document: dict[str, Any]) -> str:
-    esc = html.escape
-    highlights = "".join(f"<li>{esc(item)}</li>" for item in document["highlights"])
-    services = "".join(
-        f'<div class="service {esc(item["status"])}"><div><a href="{esc(item["link"])}" rel="noopener">{esc(item["name"])}</a>'
-        f'<p>{esc(item["summary"])}</p></div><span class="pill"><span class="dot"></span>{esc(item["status"].capitalize())}</span></div>'
-        for item in document["services"]
-    )
-    services_block = f'<h2>Services</h2><div class="services">{services}</div>' if services else ""
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>{esc(document["title"])}</title><meta name="description" content="{esc(document["tagline"])}">'
-        '<meta name="referrer" content="no-referrer"><link rel="stylesheet" href="style.css"></head><body><main>'
-        f'<p class="eyebrow">Infrastructure</p><h1>{esc(document["title"])}</h1>'
-        f'<p class="tagline">{esc(document["tagline"])}</p><p class="summary">{esc(document["summary"])}</p>'
-        f'<div class="banner {esc(document["overall"])}"><span class="dot"></span>{esc(OVERALL_LABELS[document["overall"]])}</div>'
-        f'<h2>What it does</h2><ul class="highlights">{highlights}</ul>{services_block}'
-        f'<footer>Updated {esc(document["updated"])}. This page is generated; it offers no controls.</footer>'
-        "</main></body></html>\n"
-    )
+def agent_presence(topology: Any, socket_root: Path) -> dict[str, bool]:
+    """Whether each trust domain's agent socket exists. Display only: the API still checks ownership before use."""
+    domains = {_word(node.get("trustDomain")) for node in (topology or {}).get("nodes", []) if isinstance(node, dict) and node.get("kind") == "workload"}
+    presence = {}
+    for domain in sorted(item for item in domains if item):
+        try:
+            presence[domain] = stat.S_ISSOCK((socket_root / domain / "agent.sock").stat().st_mode)
+        except OSError:
+            presence[domain] = False
+    return presence
+
+
+def sanitise_state(state: dict[str, Any], alerts: Any, public: set[str], now: float, agents: dict[str, bool] | None = None) -> dict[str, Any]:
+    health, alert_rows, observed_at = health_alerts(alerts, now)
+    events = [
+        {"timestamp": _time(event.get("timestamp")), "workloadId": _id(event.get("workloadId")), "action": _word(event.get("action")), "result": _word(event.get("result"))}
+        for event in state.get("events", [])[-20:]
+        if isinstance(event, dict)
+    ]
+    providers = (state.get("exposure") or {}).get("providers", {})
+    cloudflare = providers.get("cloudflare", {})
+    tailscale = providers.get("tailscale", {})
+    allowlist = [
+        {"workloadId": _id(row.get("workloadId")), "hostnames": [name for name in row.get("hostnames", []) if name in public]}
+        for row in cloudflare.get("publicAllowlist", [])
+        if isinstance(row, dict) and _id(row.get("workloadId"))
+    ]
+    stamp = int(now) - int(now) % ROUND_SECONDS
+    return {
+        "generatedAt": datetime.fromtimestamp(stamp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "publicView": True,
+        "workloads": [sanitise_workload(item, health, public, observed_at) for item in state.get("workloads", []) if isinstance(item, dict) and _id(item.get("id"))],
+        "privacyStates": [_word(item) for item in state.get("privacyStates", []) if _word(item)],
+        "accessStates": [_word(item) for item in state.get("accessStates", []) if _word(item)],
+        "routes": {"dashboard": {"public": True}, "api": {"public": False}},
+        "exposure": {
+            "defaultProvider": _word((state.get("exposure") or {}).get("defaultProvider")),
+            "providers": {
+                "cloudflare": {"enabled": _bool(cloudflare.get("enabled")), "allowQuickTunnels": False, "publicAllowlist": allowlist},
+                "tailscale": {"enabled": _bool(tailscale.get("enabled")), "funnel": {"observedEnabled": _bool((tailscale.get("funnel") or {}).get("observedEnabled"))}},
+            },
+        },
+        "monitoring": {"enabled": True, "refreshSeconds": 60},
+        "events": events,
+        "alerts": {"available": health is not None, "alerts": alert_rows},
+        "reconciliation": sanitise_reconciliation(state.get("reconciliation")),
+        "topology": sanitise_topology(state.get("topology"), agents),
+    }
+
+
+def sanitise_metrics(metrics: Any) -> dict[str, Any]:
+    if not isinstance(metrics, dict):
+        return {"error": "metrics unavailable"}
+    load = metrics.get("load") or {}
+    return {
+        "timestamp": _time(metrics.get("timestamp")),
+        "cpu": {"percent": _number((metrics.get("cpu") or {}).get("percent"))},
+        "memory": {"percent": _number((metrics.get("memory") or {}).get("percent"))},
+        "disk": {"percent": _number((metrics.get("disk") or {}).get("percent"))},
+        "load": {key: _number(load.get(key)) for key in ("one", "five", "fifteen")},
+    }
 
 
 def _variants(text: str) -> list[str]:
@@ -249,44 +306,23 @@ def _variants(text: str) -> list[str]:
     return variants
 
 
-def scan(files: dict[str, bytes], allowed_links: set[str], forbidden_words: set[str]) -> None:
-    """Refuse any output that carries a private-looking value, raw or decoded."""
-    if set(files) != set(ARTIFACT_FILES):
-        raise ShowcaseError("artifact must contain exactly the showcase files")
-    for name, data in files.items():
+def scan(data_files: dict[str, bytes], forbidden_words: set[str]) -> None:
+    """Refuse a data file that carries a private-looking value, raw or decoded."""
+    if set(data_files) != set(DATA_FILES):
+        raise ShowcaseError("exactly the sanitised data files are scanned")
+    words = {word.lower() for word in forbidden_words if len(word) >= 3}
+    for name, data in data_files.items():
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise ShowcaseError(f"{name} is not UTF-8") from exc
-        for link in sorted(allowed_links, key=len, reverse=True):
-            text = text.replace(link, " ")
-        lowered_words = {word.lower() for word in forbidden_words if word}
         for variant in _variants(text):
             for pattern in DENIED_PATTERNS:
                 if pattern.search(variant):
                     raise ShowcaseError(f"{name} contains a denied value ({pattern.pattern[:24]}...)")
             lowered = variant.lower()
-            for word in lowered_words:
-                if re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", lowered):
-                    raise ShowcaseError(f"{name} contains an internal identifier")
-
-
-def forbidden_identifiers(root: Path) -> set[str]:
-    """Workload ids and trust-domain names, which must never reach the page."""
-    words: set[str] = set()
-    workloads = _load(root / "config" / "workloads.json").get("workloads", [])
-    words.update(str(item.get("id", "")) for item in workloads if isinstance(item, dict))
-    domains = _load(root / "config" / "argus" / "domains.json").get("domains", [])
-    words.update(str(item.get("id", "")) for item in domains if isinstance(item, dict))
-    return {word for word in words if word}
-
-
-def build_files(document: dict[str, Any]) -> dict[str, bytes]:
-    return {
-        "index.html": render_html(document).encode("utf-8"),
-        "showcase.json": (json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8"),
-        "style.css": STYLE.encode("utf-8"),
-    }
+            if any(word in lowered for word in words):
+                raise ShowcaseError(f"{name} contains a private name")
 
 
 def checksums(files: dict[str, bytes]) -> bytes:
@@ -294,9 +330,8 @@ def checksums(files: dict[str, bytes]) -> bytes:
 
 
 def verify_directory(directory: Path) -> None:
-    listed = (directory / "checksums.sha256").read_text().splitlines()
     names = set()
-    for line in listed:
+    for line in (directory / "checksums.sha256").read_text().splitlines():
         digest, _, name = line.partition("  ")
         if name not in ARTIFACT_FILES or hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
             raise ShowcaseError("artifact checksum mismatch")
@@ -316,9 +351,9 @@ def publish(files: dict[str, bytes], output_root: Path) -> Path:
         try:
             for name, data in files.items():
                 (staging / name).write_bytes(data)
+                (staging / name).chmod(0o644)
             (staging / "checksums.sha256").write_bytes(checksums(files))
-            for path in staging.iterdir():
-                path.chmod(0o644)
+            (staging / "checksums.sha256").chmod(0o644)
             staging.chmod(0o755)
             os.replace(staging, target)
         finally:
@@ -342,40 +377,61 @@ def prune(output_root: Path, keep: str) -> None:
         shutil.rmtree(stale, ignore_errors=True)
 
 
-def build(root: Path, now: float) -> tuple[dict[str, Any], dict[str, bytes]]:
-    allowlist = public_hostnames(_load(root / "config" / "exposure.json"))
-    config = validate_config(_load(root / "config" / "argus" / "public-showcase.json"), allowlist)
+def _read_json(path: Path) -> Any:
     try:
-        alerts = json.loads((root / "runtime" / "alerts" / "state.json").read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        alerts = None
-    document = project(config, alerts, now)
-    files = build_files(document)
-    scan(files, {service["link"] for service in config["services"]}, forbidden_identifiers(root))
-    return document, files
+        return None
+
+
+def forbidden_words(state: dict[str, Any], metrics: Any) -> set[str]:
+    """Names that must never reach the public data: the machine's own name."""
+    words = {str(node.get("label", "")) for node in (state.get("topology") or {}).get("nodes", []) if isinstance(node, dict) and node.get("kind") == "host"}
+    if isinstance(metrics, dict):
+        words.add(str(metrics.get("hostname", "")))
+    return {word for word in words if word}
+
+
+def build(root: Path, state: dict[str, Any], now: float) -> dict[str, bytes]:
+    public_dir = root / "control-plane" / "dashboard" / "public"
+    missing = [name for name in UI_FILES if not (public_dir / name).is_file()]
+    if missing:
+        raise ShowcaseError("generate the dashboard first; missing " + ", ".join(missing))
+    exposure = _read_json(root / "config" / "exposure.json") or {}
+    metrics = _read_json(public_dir / "metrics.json")
+    alerts = _read_json(root / "runtime" / "alerts" / "state.json")
+    agents = agent_presence(state.get("topology"), Path(os.environ.get("ARGUS_DOMAIN_SOCKET_ROOT", "/run/argus/domains")))
+    data = {
+        "dashboard-state.json": json.dumps(sanitise_state(state, alerts, public_hostnames(exposure), now, agents), indent=1, sort_keys=True).encode() + b"\n",
+        "metrics.json": json.dumps(sanitise_metrics(metrics), sort_keys=True).encode() + b"\n",
+    }
+    scan(data, forbidden_words(state, metrics))
+    return {**{name: (public_dir / name).read_bytes() for name in UI_FILES}, **data}
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the D035 public showcase artifact.")
+    parser = argparse.ArgumentParser(description="Publish the D035 public, view-only dashboard.")
     parser.add_argument("--output-root", type=Path, help="artifact root (default: runtime/argus/public-view)")
     parser.add_argument("--preview", type=Path, help="write the files to this empty directory instead of publishing")
     args = parser.parse_args(argv)
     root = repo_root()
     try:
-        document, files = build(root, datetime.now(timezone.utc).timestamp())
+        from argus_common import dashboard_state  # noqa: PLC0415 (reads ARGUS_ROOT at call time)
+
+        files = build(root, dashboard_state(), datetime.now(timezone.utc).timestamp())
         if args.preview:
             if args.preview.exists() and any(args.preview.iterdir()):
                 raise ShowcaseError("preview directory must be empty")
             args.preview.mkdir(parents=True, exist_ok=True)
             for name, data in files.items():
                 (args.preview / name).write_bytes(data)
-            print(f"argus-public-showcase: preview written, overall={document['overall']}")
+            print("argus-public-showcase: preview written")
             return 0
         target = publish(files, args.output_root or root / "runtime" / "argus" / "public-view")
-    except (ShowcaseError, OSError) as exc:
+    except (ShowcaseError, OSError, SystemExit) as exc:
         print(f"argus-public-showcase: refused, current artifact kept: {exc}", file=sys.stderr)
         return 2
-    print(f"argus-public-showcase: published {target.name}, overall={document['overall']}")
+    print(f"argus-public-showcase: published {target.name}")
     return 0
 
 

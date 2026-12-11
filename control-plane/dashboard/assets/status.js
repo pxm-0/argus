@@ -3,6 +3,8 @@
 const STATE_POLL_SECONDS = 30;
 // Three missed state polls before the dashboard calls its own data stale.
 const STATE_STALE_SECONDS = 3 * STATE_POLL_SECONDS;
+// D035: the public copy is rebuilt every two minutes; three missed rebuilds is stale.
+const PUBLIC_STATE_STALE_SECONDS = 6 * 60;
 // Three missed runs of argus-typed-health.timer (every 5 minutes).
 const HEALTH_STALE_SECONDS = 15 * 60;
 
