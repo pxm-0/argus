@@ -1,6 +1,6 @@
 # Read-only operator route: threat model, plan and rollback
 
-Decision: [D034](ARGUS_V1_DECISIONS.md) (accepted, nothing is enabled yet). This
+Decision: [D034](ARGUS_V1_DECISIONS.md) (accepted; live since 2026-12-11, see Rollout record). This
 document is public, so it describes controls and failure modes in general terms
 only: no addresses, ports, credentials or live weaknesses.
 
@@ -51,7 +51,7 @@ step 4.
 - [x] 1. Accept D034; amend the hard rules in `CLAUDE.md`, `docs/PR_WORKFLOW.md`,
       the PR template, the PR guard and `docs/NODENS_PUBLIC_ROUTE.md`.
       Verify: the guard accepts the new route line and still rejects others.
-- [ ] 2. Token check in the control API (`GET /api/access/verify`). Argus core
+- [x] 2. Token check in the control API (`GET /api/access/verify`). Argus core
       is standard-library only, so signatures are checked by the system's
       `openssl`, never by hand-written code. The algorithm is pinned; issuer,
       audience and key URL come from server config, never from the token; key
@@ -79,7 +79,7 @@ step 4.
       controls on this route. Verify: on the server, refused methods, and a static
       file and an API path both refused without a token; the tailnet dashboard
       behaves as before.
-- [ ] 4. Operator route in the exposure config, accepted by doctor, reconcile,
+- [x] 4. Operator route in the exposure config, accepted by doctor, reconcile,
       smoke and activation (which checks the whole ingress), only with the route's
       socket as its service; activation and rollback steps. The operator creates
       the Access application first, then the ingress rule and DNS record. Verify:
@@ -90,6 +90,20 @@ other operators, other hostnames.
 
 Operator prerequisite: the Access identity must be the same email address as the
 owner entry the API already trusts, or step 2 needs an explicit mapping.
+
+## Rollout record
+
+2026-12-11, on `oreochiserver`:
+
+- Without a valid token the listener's socket refused pages, files and both data
+  paths (403), and refused writes (405). The tailnet dashboard kept answering.
+- Unauthenticated requests to the hostname were sent to the Access login; the
+  operator signed in and confirmed the dashboard, so the origin accepted a real
+  token under the API unit's hardening.
+- Doctor and the connector smoke check passed with the route on.
+- Rollback rehearsed: `disable` removed the rule (the hostname then matched the
+  404 catch-all) while the public routes answered normally after the restart.
+  `enable` restored it, and the operator confirmed again.
 
 ## Installing the listener (step 3)
 

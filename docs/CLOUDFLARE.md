@@ -11,7 +11,7 @@ reachable through Cloudflare are the entries in `cloudflare.publicAllowlist` in
 [CONCORDANCE_PUBLIC_ROUTE.md](CONCORDANCE_PUBLIC_ROUTE.md).
 
 [D034](ARGUS_V1_DECISIONS.md) adds one operator route outside that allowlist,
-never public: a read-only dashboard behind Access. It is not enabled yet; see
+never public: a read-only dashboard behind Access. See
 [ARGUS_OPERATOR_ROUTE.md](ARGUS_OPERATOR_ROUTE.md).
 
 ## Standing Rules
