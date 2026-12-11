@@ -15,7 +15,7 @@ it, and it shows nothing an attacker could use to plan.
 
 A static, generated page and its data file, built from an explicit allowlist:
 
-- curated text from reviewed config (`config/argus/public-portfolio.json`): what
+- curated text from reviewed config (`config/argus/public-showcase.json`): what
   Argus is, the public projects it runs, and links to already public sites;
 - coarse live status: for each workload the operator lists as public-safe, a
   display name and `operational`, `degraded` or `down`; an overall estate status;
@@ -47,7 +47,7 @@ dashboard, so there is no request a visitor can send that reaches Argus itself.
 | The operator view is mistaken for the showcase | They use different listeners and hostnames (see Plan). The showcase never falls back to the operator UI when its artifact is missing; it serves the last good artifact or a static "status unavailable" page. |
 | Showcase promoted into a workload route | It is declared as its own showcase route in the exposure config, apart from `publicAllowlist` and the operator route, and policy accepts only a static directory as its service. |
 | Scraping, caching and indexing | Everything shown is meant to be public, so caching is allowed; nothing is shown that would matter if cached forever. |
-| Defacement through the connector | The connector gets read access to one socket. The artifact directory is root-owned, written only by the projection job, and checksum-verified before the pointer switches. |
+| Defacement through the connector | The connector gets read access to one socket. The artifact directory is written only by the projection job, read-only to the proxy, and checksum-verified before the pointer switches. |
 
 Residual risks:
 
@@ -63,7 +63,7 @@ before step 4.
 - [ ] 1. Accept D035; amend the hard rules in `CLAUDE.md` and
       `docs/PR_WORKFLOW.md`. Verify: review.
 - [ ] 2. Public projection and disclosure scanner
-      (`scripts/argus_public_projection.py`, already specified in
+      (`scripts/argus_public_projection.py`, as sketched in
       `ARGUS_M5_OPERATIONS_CONTROL_PLANE.md`): allowlisted text, coarse status,
       immutable artifact directory with checksums, a timer that refreshes it.
       Verify: tests that every forbidden category is rejected, raw and encoded,
