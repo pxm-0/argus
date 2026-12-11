@@ -53,6 +53,9 @@ scripts that create the archives:
   the newest 14 of each part in `/var/backups/argus-m5-workload-files/hastur`.
 - `nodens` is static: it is covered by its image pin plus git, so it has no
   backup artifacts.
-- The `/var/backups/argus-m5-workload-staging` staging area is about 20 GB. It
-  has no retention and nothing deletes it automatically; any cleanup is a
-  separate, operator-approved decision.
+- `/var/backups/argus-m5-workload-staging`: each successful stage removes that
+  workload's older backups, keeping the new one and any named in its
+  `cutover.json` or `journal.json`, and failed stages with leftovers. A removed stage can no longer be undone with
+  `argus-m5-workload-stage --rollback`.
+- Metrics history (`runtime/metrics-history`): the collector compresses
+  `metrics.jsonl` at 256 MB and keeps the newest 30 archives.

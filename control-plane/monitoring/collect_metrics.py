@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import fcntl
+import gzip
 import json
 import os
 import shutil
@@ -284,6 +286,27 @@ def collect() -> dict[str, Any]:
     }
 
 
+def rotate_history(path: Path, max_bytes: int = 256 * 1024 * 1024, keep: int = 30) -> None:
+    """Compress a full history file and keep the newest `keep` archives."""
+    if not path.exists() or path.stat().st_size < max_bytes:
+        return
+    with path.open("rb") as source:
+        # The timer and a manual run can overlap; only one may rotate.
+        try:
+            fcntl.flock(source, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if not path.exists() or os.fstat(source.fileno()).st_ino != path.stat().st_ino:
+            return
+        partial = path.with_name("metrics.gz.tmp")
+        with gzip.open(partial, "wb", compresslevel=1) as target:
+            shutil.copyfileobj(source, target)
+        partial.replace(path.with_name(f"metrics-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.jsonl.gz"))
+        path.unlink()
+        for stale in sorted(path.parent.glob("metrics-*.jsonl.gz"))[:-keep]:
+            stale.unlink()
+
+
 def main() -> int:
     metrics = collect()
     PUBLIC.mkdir(parents=True, exist_ok=True)
@@ -292,6 +315,7 @@ def main() -> int:
     temp_path.replace(OUT)
 
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
+    rotate_history(HISTORY)
     with HISTORY.open("a") as history:
         history.write(json.dumps(metrics, sort_keys=True) + "\n")
     print(f"Wrote {OUT}")
