@@ -379,28 +379,29 @@ In detail:
 - An unauthenticated probe of the hostname is blocked by Access; the operator confirms the dashboard loads through it.
 - Rollback rehearsed by removing the ingress rule and restarting the connector, after which `nodens.dev` serves again.
 
-### D035: Make argus.nodens.dev a public, anonymous showcase of Argus
+### D035: Make argus.nodens.dev a public, view-only Argus dashboard with sanitised data
 
-**Status:** Proposed 2026-12-11 by the operator. Partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md`, and changes D034's hostname, for this route only. Accepting it enables nothing: each step lands through its own PR.
+**Status:** Proposed 2026-12-11 by the operator. Partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md`, and D027's "the dashboard and control API stay tailnet-only" for this view only, and moves D034's hostname. Accepting it enables nothing: each step lands through its own PR.
 
-**Decision:** Anyone may open `argus.nodens.dev` without signing in and see a static showcase of Argus, built from an allowlist of public-safe fields. It is for professional presence and visibility, never control. In detail:
+**Decision:** Anyone may open `argus.nodens.dev` without signing in and see the real Argus dashboard in view-only mode, fed by a sanitised copy of its state. It is for professional presence and visibility, never control. In detail:
 
-- The showcase is a generated, checksum-verified static artifact: curated text from reviewed config plus coarse status (three states per listed workload, overall status, coarse uptime, a rounded update time).
-- A disclosure scanner refuses to publish private addresses, ports, paths, internal routes, workload ids, trust domains, topology, host metrics, backup settings, audit events, identities, `/api/` strings and secret-shaped values, raw or encoded. A failed scan keeps the previous artifact.
-- It has its own static listener on a unix socket with no reverse proxy, so no visitor request can reach the control API or the operator dashboard. Everything outside the artifact answers `404`.
+- The public data is generated, field by field from an allowlist, into two static files (dashboard state and host load), refreshed every two minutes. It keeps the estate's shape (workloads, trust domains, access levels, coarse health, alert kinds, recent actions) and drops addresses, ports, private URLs, paths, the machine's name, identities, alert subjects and details, backup settings, image digests and process details.
+- A disclosure scanner refuses to publish anything private-looking, raw or encoded. A refused build keeps the previous artifact.
+- The route has its own static listener on a unix socket with no reverse proxy and no session, so no visitor request reaches the control API. The dashboard's two data paths are answered from the sanitised files; other API paths answer `404`.
+- The dashboard runs view-only on this hostname and hides every control, its API address and its backup path.
 - The D034 operator view keeps all its controls (Access, origin token check, `GET`/`HEAD` only) and moves to `ops.nodens.dev`.
-- The showcase is declared as its own route in the exposure config, apart from `publicAllowlist` and the operator route, and accepts only a static directory as its service.
-- Operating Argus, signing in or showing the full operator view without Access stays out of scope and needs a new decision. Tailscale stays the control path. Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned.
+- The public view is declared as its own route in the exposure config, apart from `publicAllowlist` and the operator route.
+- Operating Argus, signing in, or showing unsanitised state without Access stays out of scope and needs a new decision. Tailscale stays the control path. Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned.
 
-**Reason:** The operator wants Argus to be visible as professional work. A static projection gives that visibility while keeping the estate's details and every control off the internet, which publishing the operator dashboard itself would not.
+**Reason:** The operator wants Argus visible as professional work, and the dashboard itself is the work. A sanitised, file-only copy shows it as it runs while keeping every control and private detail off the internet.
 
 **Threat model, plan and rollback:** `docs/ARGUS_PUBLIC_SHOWCASE.md`.
 
 **Verification:**
-- Tests that each forbidden category is rejected by the scanner, raw and encoded, and that a failed scan publishes nothing.
-- On `oreochiserver`, the showcase socket answers `404` for `/api/` paths and dashboard files and refuses writes.
-- An anonymous request to `argus.nodens.dev` gets the page; `ops.nodens.dev` still sends unauthenticated visitors to the Access login.
-- Rollback rehearsed by removing the showcase ingress rule, after which `nodens.dev` and `concordance.nodens.dev` still serve.
+- Tests that each private field is dropped, each forbidden category is refused by the scanner raw and encoded, and a failed scan publishes nothing.
+- On `oreochiserver`, the public socket answers `404` for API paths other than the two data paths and refuses writes.
+- An anonymous request to `argus.nodens.dev` gets the dashboard with sanitised data only; `ops.nodens.dev` still sends unauthenticated visitors to the Access login.
+- Rollback rehearsed by removing the public ingress rule, after which `nodens.dev` and `concordance.nodens.dev` still serve.
 
 ## Viability Evidence
 
