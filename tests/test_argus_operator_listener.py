@@ -63,9 +63,12 @@ class OperatorListenerTests(unittest.TestCase):
 
     def test_the_dashboard_goes_view_only_on_that_hostname(self) -> None:
         source = (ROOT / "control-plane" / "dashboard" / "generate_dashboard.py").read_text()
-        self.assertIn('location.hostname === "argus.nodens.dev"', source)
+        self.assertIn('["argus.nodens.dev", "ops.nodens.dev"].includes(location.hostname)', source)
         style = (ROOT / "control-plane" / "dashboard" / "m5_style.py").read_text()
         self.assertIn("[data-read-only] .session-control", style)
+        # D035: stage controls are hidden too, and the public copy names no address or path.
+        self.assertIn("[data-read-only] [data-stage-action]", style)
+        self.assertIn('state?.publicView ? "Private (tailnet only)"', source)
 
 
 if __name__ == "__main__":

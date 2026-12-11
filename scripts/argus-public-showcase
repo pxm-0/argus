@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Build the D035 public showcase artifact (see docs/ARGUS_PUBLIC_SHOWCASE.md)."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from argus_public_projection import main  # noqa: E402
+
+raise SystemExit(main())

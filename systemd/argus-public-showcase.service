@@ -1,0 +1,26 @@
+[Unit]
+Description=Argus public view-only dashboard builder (D035)
+After=network.target
+
+[Service]
+Type=oneshot
+User=oreo
+Group=oreo
+WorkingDirectory=/srv/argus
+Environment=ARGUS_ROOT=/srv/argus
+ExecStart=/usr/bin/python3 /srv/argus/scripts/argus-public-showcase
+TimeoutStartSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/srv/argus/runtime
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

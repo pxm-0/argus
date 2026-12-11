@@ -171,7 +171,7 @@ class GeneratedDashboardStatusTests(unittest.TestCase):
         self.assertIn('id="state-age"', html)
         self.assertLess(html.index('id="state-age"'), html.index('id="route-summary"') + 200)
         self.assertIn("state?.generatedAt", JS)
-        self.assertIn("freshnessPresentation(generatedAt, STATE_STALE_SECONDS)", JS)
+        self.assertIn("freshnessPresentation(generatedAt, state?.publicView ? PUBLIC_STATE_STALE_SECONDS : STATE_STALE_SECONDS)", JS)
         self.assertIn("async function pollDashboardState()", JS)
         self.assertIn("STATE_POLL_SECONDS * 1000", JS)
         self.assertIn("Auto-refresh paused", JS)

@@ -25,7 +25,7 @@ input,select { min-height:44px; border:1px solid var(--line); border-radius:6px;
 .nav-rail nav a:hover,.nav-rail nav a[aria-current="page"] { border-left-color:var(--blue); color:var(--ink); background:var(--panel); }
 .private-state { margin-top:auto; padding:0 0 20px; color:var(--muted); font-size:12px; text-align:center; text-transform:uppercase; }
 .private-state i { display:block; width:7px; height:7px; margin:0 auto 8px; border-radius:50%; background:var(--blue); }
-[data-read-only] .session-control, [data-read-only] #workload-discover, [data-read-only] .action-row, [data-read-only] [data-operation], [data-read-only] [data-register], [data-read-only] [data-evidence-refresh] { display:none !important; }
+[data-read-only] .session-control, [data-read-only] #workload-discover, [data-read-only] .action-row, [data-read-only] [data-operation], [data-read-only] [data-register], [data-read-only] [data-evidence-refresh], [data-read-only] [data-stage-confirm], [data-read-only] [data-stage-action], [data-read-only] .operation-blockers { display:none !important; }
 .app-main { min-width:0; }
 .topbar { position:sticky; top:0; z-index:20; display:flex; justify-content:space-between; gap:24px; align-items:center; min-height:72px; padding:10px 24px; border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--void) 96%,transparent); }
 h1,h2,p { margin:0; }

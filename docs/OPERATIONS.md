@@ -444,6 +444,25 @@ The observer has its own token (`/etc/argus/observer-token`, `root:argus-control
 written by the worker; the estate-refresh runner prunes status files to the newest 720
 plus the newest per UTC day for 30 days.
 
+## Public view-only dashboard (D035)
+
+`scripts/argus-public-showcase` publishes the dashboard for the public route. It
+copies the generated dashboard files and writes two sanitised data files,
+`dashboard-state.json` and `metrics.json`, built field by field from an
+allowlist: no addresses, ports, paths, private URLs, host name, identities,
+alert details, backup settings or controls. A disclosure scanner checks both
+files, raw and decoded. The result is an immutable, checksummed directory under
+`runtime/argus/public-view/`, and `current` switches to it atomically. A refused
+build exits 2 and keeps the current artifact. Preview without publishing:
+
+```bash
+python3 control-plane/dashboard/generate_dashboard.py && scripts/argus-public-showcase --preview /tmp/argus-public-preview
+```
+
+`systemd/argus-public-showcase.timer` rebuilds it every two minutes. Nothing
+serves it until the D035 listener and route steps land
+(`docs/ARGUS_PUBLIC_SHOWCASE.md`).
+
 ## Compatibility aliases
 
 The dispatcher currently maps these aliases with an explicit deprecation notice:

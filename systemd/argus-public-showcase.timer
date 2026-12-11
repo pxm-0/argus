@@ -1,0 +1,11 @@
+[Unit]
+Description=Rebuild the Argus public view-only dashboard every two minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=30s
+Unit=argus-public-showcase.service
+
+[Install]
+WantedBy=timers.target
