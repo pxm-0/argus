@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +20,24 @@ loader.exec_module(module)
 
 
 class WorkloadStageTests(unittest.TestCase):
+    def test_prune_keeps_new_and_cutover_referenced_backups(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            backups, cutovers = root / "backups", root / "cutovers"
+            for name in ("hastur-old", "hastur-live", "hastur-new", "hastur-dirty"):
+                (backups / "hastur" / name).mkdir(parents=True)
+            (backups / "hastur" / "hastur-dirty" / "FAILED").write_text('{"cleanupComplete": false}')
+            (cutovers / "hastur").mkdir(parents=True)
+            (cutovers / "hastur" / "cutover.json").write_text('{"finalStageId": "hastur-live"}')
+            with mock.patch.object(module, "BACKUP_ROOT", backups), mock.patch.object(
+                module, "CUTOVER_ROOT", cutovers
+            ):
+                module.prune_old_backups("hastur", "hastur-new")
+            self.assertEqual(
+                ["hastur-dirty", "hastur-live", "hastur-new"],
+                sorted(path.name for path in (backups / "hastur").iterdir()),
+            )
+
     def test_reviewed_domain_mapping_and_secret_exclusions(self) -> None:
         self.assertEqual("personal-sandbox", module.SPECS["hastur"]["domain"])
         self.assertIn("auth", module.SPECS["hastur"]["exclude"])

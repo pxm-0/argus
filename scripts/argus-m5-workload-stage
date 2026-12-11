@@ -29,6 +29,7 @@ CUTOVER_QUIESCE_ACK = "--acknowledge-source-writers-stopped"
 ROOT = Path("/srv/argus")
 BACKUP_ROOT = Path("/var/backups/argus-m5-workload-staging")
 STAGE_ROOT = Path("/var/lib/argus/migration-staging")
+CUTOVER_ROOT = Path("/var/lib/argus/migration-cutovers")
 LOCK_PATH = Path("/run/argus-m5-workload-stage/lock")
 HELPER_IMAGE = "postgres:17-trixie@sha256:0af65001d05296a2ead57ac4a6412433d8913d1bb5d0c88435a7d1e1ee5cb04b"
 HANDLED_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
@@ -575,6 +576,28 @@ def verify_checksums(directory: Path) -> None:
         stderr=subprocess.PIPE,
         check=True,
     )
+
+
+def prune_old_backups(workload: str, stage_id: str) -> None:
+    """Remove this workload's older backups, keeping any a cutover still names."""
+    try:
+        referenced = ""
+        for name in ("cutover.json", "journal.json"):
+            try:
+                referenced += (CUTOVER_ROOT / workload / name).read_text()
+            except FileNotFoundError:
+                pass
+        for old in (BACKUP_ROOT / workload).glob(f"{workload}-*"):
+            if old.name == stage_id or old.name in referenced or old.is_symlink():
+                continue
+            failed = old / "FAILED"
+            # An incomplete cleanup's marker is the only list of what was left behind.
+            if failed.exists() and '"cleanupComplete": false' in failed.read_text():
+                continue
+            shutil.rmtree(old)
+    except OSError as error:
+        # The new stage is already verified; a failed cleanup must not undo it.
+        print(f"warning: old stage backups not pruned: {error}", file=sys.stderr)
 
 
 def disk_bytes(path: Path) -> int:
@@ -1935,7 +1958,6 @@ def apply(workload: str, source_writers_stopped: bool = False) -> dict:
                 os.chmod(artifact, 0o600)
         write_checksums(backup)
         verify_checksums(backup)
-        return state
     except BaseException as error:
         cleanup_leftovers: list[str] = []
         for container in reversed(created_containers):
@@ -2011,6 +2033,8 @@ def apply(workload: str, source_writers_stopped: bool = False) -> dict:
         except OSError:
             pass
         raise
+    prune_old_backups(workload, stage_id)
+    return state
 
 
 def rollback(workload: str, summary_path: Path) -> dict:
