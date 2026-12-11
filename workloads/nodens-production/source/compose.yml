@@ -6,7 +6,7 @@ name: nodens-production
 
 services:
   nodens:
-    image: sha256:5368a053ce7cac838bbaf1fb9f0aa2faabc011334588295e92afec61103a5a3e  # ghcr.io/pxm-0/nodens@sha256:5368a053ce7cac838bbaf1fb9f0aa2faabc011334588295e92afec61103a5a3e
+    image: sha256:c73f015178eeeb3ab1694b43250ca676480645736c1c6c3ae620994d6dbfd982  # ghcr.io/pxm-0/nodens@sha256:c73f015178eeeb3ab1694b43250ca676480645736c1c6c3ae620994d6dbfd982
     restart: unless-stopped
     read_only: true
     tmpfs:
