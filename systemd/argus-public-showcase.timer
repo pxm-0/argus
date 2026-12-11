@@ -1,0 +1,11 @@
+[Unit]
+Description=Rebuild the Argus public showcase every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=argus-public-showcase.service
+
+[Install]
+WantedBy=timers.target

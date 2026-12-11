@@ -444,6 +444,23 @@ The observer has its own token (`/etc/argus/observer-token`, `root:argus-control
 written by the worker; the estate-refresh runner prunes status files to the newest 720
 plus the newest per UTC day for 30 days.
 
+## Public showcase (D035)
+
+`scripts/argus-public-showcase` builds the public showcase from
+`config/argus/public-showcase.json`, the public allowlist and the alert state. It
+copies named fields only, runs the disclosure scanner, writes an immutable,
+checksummed directory under `runtime/argus/public-view/` and switches `current`
+to it. A refused build exits 2 and keeps the current artifact. Preview without
+publishing:
+
+```bash
+scripts/argus-public-showcase --preview /tmp/showcase-preview
+```
+
+`systemd/argus-public-showcase.timer` rebuilds it every five minutes. Nothing
+serves it until the D035 listener and route steps land
+(`docs/ARGUS_PUBLIC_SHOWCASE.md`).
+
 ## Compatibility aliases
 
 The dispatcher currently maps these aliases with an explicit deprecation notice:
