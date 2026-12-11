@@ -379,6 +379,30 @@ In detail:
 - An unauthenticated probe of the hostname is blocked by Access; the operator confirms the dashboard loads through it.
 - Rollback rehearsed by removing the ingress rule and restarting the connector, after which `nodens.dev` serves again.
 
+### D035: Make argus.nodens.dev a public, view-only Argus dashboard with sanitised data
+
+**Status:** Proposed 2026-12-11 by the operator. Partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md`, and D027's "the dashboard and control API stay tailnet-only" for this view only, and moves D034's hostname. Accepting it enables nothing: each step lands through its own PR.
+
+**Decision:** Anyone may open `argus.nodens.dev` without signing in and see the real Argus dashboard in view-only mode, fed by a sanitised copy of its state. It is for professional presence and visibility, never control. In detail:
+
+- The public data is generated, field by field from an allowlist, into two static files (dashboard state and host load), refreshed every two minutes. It keeps the estate's shape (workloads, trust domains, access levels, coarse health, alert kinds, recent actions) and drops addresses, ports, private URLs, paths, the machine's name, identities, alert subjects and details, backup settings, image digests and process details.
+- A disclosure scanner refuses to publish anything private-looking, raw or encoded. A refused build keeps the previous artifact.
+- The route has its own static listener on a unix socket with no reverse proxy and no session, so no visitor request reaches the control API. The dashboard's two data paths are answered from the sanitised files; other API paths answer `404`.
+- The dashboard runs view-only on this hostname and hides every control, its API address and its backup path.
+- The D034 operator view keeps all its controls (Access, origin token check, `GET`/`HEAD` only) and moves to `ops.nodens.dev`.
+- The public view is declared as its own route in the exposure config, apart from `publicAllowlist` and the operator route.
+- Operating Argus, signing in, or showing unsanitised state without Access stays out of scope and needs a new decision. Tailscale stays the control path. Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned.
+
+**Reason:** The operator wants Argus visible as professional work, and the dashboard itself is the work. A sanitised, file-only copy shows it as it runs while keeping every control and private detail off the internet.
+
+**Threat model, plan and rollback:** `docs/ARGUS_PUBLIC_SHOWCASE.md`.
+
+**Verification:**
+- Tests that each private field is dropped, each forbidden category is refused by the scanner raw and encoded, and a failed scan publishes nothing.
+- On `oreochiserver`, the public socket answers `404` for API paths other than the two data paths and refuses writes.
+- An anonymous request to `argus.nodens.dev` gets the dashboard with sanitised data only; `ops.nodens.dev` still sends unauthenticated visitors to the Access login.
+- Rollback rehearsed by removing the public ingress rule, after which `nodens.dev` and `concordance.nodens.dev` still serve.
+
 ## Viability Evidence
 
 Evidence was collected read-only from the primary host on 2026-07-14. Detailed output remains in the private task transcript and must be recollected under the server-required issue before it is used as acceptance evidence.
