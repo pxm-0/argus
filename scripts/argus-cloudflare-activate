@@ -44,6 +44,8 @@ from argus_state import StateError
 
 AUTHENTICATED_CONFIRMATION = "authenticated session gets 200"
 STATUS_PAGE_CONFIRMATION = "status page only"
+# D035: paths the public listener must never serve.
+PRIVATE_PATHS = ("/api/dashboard-state", "/api/metrics", "/api/workloads", "/api/session", "/app.js", "/metrics.json", "/style.css")
 # cloudflared has no in-place reload: it restarts, and until the tunnel re-registers the edge
 # answers 530 (or 502/503) or the connection fails. Those answers say nothing about Access yet.
 TUNNEL_NOT_READY = {502, 503, 530, "fail"}
@@ -181,12 +183,16 @@ def operator_route(action: str) -> int:
         if enable and not failure:
             probe = settled_probe(f"https://{OPERATOR_HOSTNAME}")
             # Access may still be in front during the switch (D035 step 3); either answer is acceptable here.
-            leak = external_probe(f"https://{OPERATOR_HOSTNAME}/api/dashboard-state")
-            probe = {**probe, "dashboardState": leak.get("status")}
-            if probe.get("status") != 200 and not probe.get("accessBlocked"):
+            leaks = {path: external_probe(f"https://{OPERATOR_HOSTNAME}{path}").get("status") for path in PRIVATE_PATHS}
+            probe = {**probe, "privatePaths": leaks}
+            public = probe.get("status") == 200
+            if not public and not probe.get("accessBlocked"):
                 failure = "the status page did not answer"
-            elif leak.get("status") == 200:
-                failure = "the dashboard state answered through the public hostname"
+            elif any(status == 200 for status in leaks.values()):
+                failure = "a private path answered through the public hostname"
+            elif public and any(status != 404 for status in leaks.values()):
+                # Without Access in front, every private path must be refused by the listener itself.
+                failure = "a private path did not answer 404 through the public hostname"
             elif not operator_confirms_status_page(OPERATOR_HOSTNAME):
                 failure = "operator did not confirm the status page"
     except KeyboardInterrupt:

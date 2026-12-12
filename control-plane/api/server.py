@@ -15,6 +15,7 @@ import socketserver
 import stat
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -397,6 +398,21 @@ def stage_runtime(workload: dict[str, Any]) -> dict[str, Any]:
             "lastOperationState": last[0].get("state", "") if last else "",
         },
     }
+
+
+PUBLIC_STATUS_TTL_SECONDS = 10
+_public_status_cache: dict[str, Any] = {"at": 0.0, "document": None}
+_public_status_lock = threading.Lock()
+
+
+def cached_public_status() -> dict[str, Any]:
+    """D035: the public path is unauthenticated, so build at most once per TTL however many requests arrive."""
+    with _public_status_lock:
+        now = time.monotonic()
+        if _public_status_cache["document"] is None or now - _public_status_cache["at"] >= PUBLIC_STATUS_TTL_SECONDS:
+            _public_status_cache["document"] = public_status_document()
+            _public_status_cache["at"] = now
+        return _public_status_cache["document"]
 
 
 def public_status_document() -> dict[str, Any]:
@@ -873,10 +889,12 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_access_verify()
         elif path == "/api/public-status":
             try:
-                self.send_json(200, public_status_document())
-            except (OSError, ValueError) as exc:
+                document = cached_public_status()
+            except Exception as exc:  # noqa: BLE001 - internet-facing: never name the failure in the body
                 print(f"public status unavailable: {exc.__class__.__name__}: {exc}", file=sys.stderr)
                 self.send_json(503, {"error": "status unavailable"})
+            else:
+                self.send_json(200, document)
         elif path == "/api/dashboard-state":
             self.send_json(200, private_dashboard_state())
         elif path == "/api/workloads":

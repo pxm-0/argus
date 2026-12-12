@@ -91,7 +91,7 @@ class CommandTests(unittest.TestCase):
                 "install_config": install,
                 "reload_cloudflared": lambda: {"ok": True},
                 "stop_cloudflared": lambda: {"ok": True},
-                "external_probe": lambda url: leak if url.endswith("/api/dashboard-state") else probe,
+                "external_probe": lambda url: probe if url == f"https://{HOST}" else leak,
                 "operator_confirms_status_page": confirmed if callable(confirmed) else lambda hostname: confirmed,
                 "socket_ready": lambda: socket,
                 "audit": lambda *args, **kwargs: None,
@@ -117,7 +117,14 @@ class CommandTests(unittest.TestCase):
                 self.assertIn(HOST, final)
 
     def test_enable_is_undone_when_the_state_leaks_the_page_is_down_or_the_operator_does_not_confirm(self) -> None:
-        for options in ({"leak": OPEN}, {"probe": {"status": 502, "accessBlocked": False}}, {"confirmed": False}):
+        failing = (
+            {"leak": OPEN},
+            {"probe": {"status": 502, "accessBlocked": False}},
+            {"probe": OPEN, "leak": {"status": "fail", "accessBlocked": False}},
+            {"probe": OPEN, "leak": {"status": 500, "accessBlocked": False}},
+            {"confirmed": False},
+        )
+        for options in failing:
             with self.subTest(options=options):
                 code, final, _ = self.run_command("enable", **options)
                 self.assertEqual(2, code)
