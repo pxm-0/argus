@@ -12,9 +12,9 @@ credentials or live weaknesses.
 
 Nothing else. `nodens-staging`, the Argus dashboard, the control API, other
 workloads and the host stay reachable only on the tailnet. [D034](ARGUS_V1_DECISIONS.md)
-later allowed a read-only dashboard view behind Access through the same tunnel;
-the connector can also reach that one token-checked listener (see
-[ARGUS_OPERATOR_ROUTE.md](ARGUS_OPERATOR_ROUTE.md)).
+later allowed a read-only dashboard view behind Access through the same tunnel, and
+[D035](ARGUS_V1_DECISIONS.md) replaced it with a public, sanitized status page on
+that one listener (see [ARGUS_PUBLIC_STATUS.md](ARGUS_PUBLIC_STATUS.md)).
 
 ## Path of a request
 

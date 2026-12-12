@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Argus status</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%2368A7FF' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%2345D69A'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme:dark; --void:#070A12; --field:#0D1324; --line:#2A3550; --ink:#F3F6FC; --muted:#9AA8BF; --blue:#68A7FF; --green:#45D69A; --gold:#F5C85B; --red:#FF6B72; }
+@media (prefers-color-scheme: light) { :root { color-scheme:light; --void:#F5F7FB; --field:#FFFFFF; --line:#BCC8D9; --ink:#101828; --muted:#52627A; --blue:#1769D2; --green:#147A50; --gold:#9A6500; --red:#C5323A; } }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100vh; background:var(--void); color:var(--ink); font:15px/1.5 Arial,Helvetica,sans-serif; }
+main { max-width:860px; margin:0 auto; padding:40px 20px 64px; }
+header { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 24px; margin-bottom:28px; }
+h1 { margin:0; font-size:28px; letter-spacing:-0.01em; }
+h2 { margin:36px 0 12px; font-size:13px; letter-spacing:0.08em; text-transform:uppercase; color:var(--muted); }
+.overall { font-size:18px; font-weight:700; }
+.meta { color:var(--muted); font-size:13px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+.tile { padding:14px 16px; border:1px solid var(--line); border-radius:8px; background:var(--field); }
+.tile b { display:block; font-size:24px; font-variant-numeric:tabular-nums; }
+.tile span { color:var(--muted); font-size:13px; }
+table { width:100%; border-collapse:collapse; background:var(--field); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+th, td { padding:11px 14px; text-align:left; border-bottom:1px solid var(--line); }
+th { color:var(--muted); font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; }
+tr:last-child td { border-bottom:0; }
+td.time { color:var(--muted); font-variant-numeric:tabular-nums; }
+.dot { display:inline-block; width:9px; height:9px; margin-right:8px; border-radius:50%; background:var(--muted); vertical-align:middle; }
+.healthy .dot, .ok .dot { background:var(--green); }
+.failing .dot, .bad .dot { background:var(--red); }
+.stale .dot, .warn .dot { background:var(--gold); }
+.note { margin-top:10px; color:var(--muted); font-size:13px; }
+.error { padding:14px 16px; border:1px solid var(--red); border-radius:8px; }
+@media (max-width:560px) { th:nth-child(3), td:nth-child(3) { display:none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Argus status</h1>
+    <span class="overall" id="overall" role="status" aria-live="polite">Loading…</span>
+  </header>
+  <p class="meta" id="updated"></p>
+  <div id="error" class="error" hidden>Status is unavailable right now.</div>
+  <h2>Services</h2>
+  <table>
+    <thead><tr><th scope="col">Service</th><th scope="col">Health</th><th scope="col">Last check</th><th scope="col">Release</th></tr></thead>
+    <tbody id="services"></tbody>
+  </table>
+  <p class="note" id="unlisted" hidden></p>
+  <h2>Host</h2>
+  <div class="tiles" id="host"></div>
+  <p class="note">A public, read-only summary. Nothing here can change anything.</p>
+</main>
+<script src="status.js"></script>
+</body>
+</html>

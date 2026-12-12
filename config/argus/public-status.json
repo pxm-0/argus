@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "workloads": [
+    {"id": "nodens-production", "label": "nodens.dev"},
+    {"id": "nodens-staging", "label": "nodens.dev (staging)"},
+    {"id": "concordance-archive", "label": "Concordance archive"},
+    {"id": "concordance-archive-staging", "label": "Concordance archive (staging)"},
+    {"id": "concordance-editor", "label": "Concordance editor"},
+    {"id": "concordance-editor-staging", "label": "Concordance editor (staging)"},
+    {"id": "kadath", "label": "Kadath"},
+    {"id": "kadath-staging", "label": "Kadath (staging)"},
+    {"id": "career-ops-production", "label": "Career Ops"},
+    {"id": "career-ops-staging", "label": "Career Ops (staging)"}
+  ]
+}

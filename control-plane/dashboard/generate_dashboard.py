@@ -1759,14 +1759,7 @@ async function restoreOperatorSession() {
     await loadDashboardState();
   }
 }
-// D034: the Access hostname is view-only; its listener has no sessions, so never ask for one.
-if (location.hostname === "argus.nodens.dev") {
-  document.documentElement.dataset.readOnly = "true";
-  document.querySelector(".private-state span").textContent = "View only";
-  void loadDashboardState();
-} else {
-  restoreOperatorSession();
-}
+restoreOperatorSession();
 void pollDashboardState();
 """
 
