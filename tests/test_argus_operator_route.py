@@ -1,4 +1,4 @@
-"""D034 step 4: one operator hostname, one socket, never public, enabled only behind Access."""
+"""D034/D035: one hostname, one socket, never a workload's public route; enabled only when the dashboard state stays hidden."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ HOST = allowlist.OPERATOR_HOSTNAME
 SERVICE = allowlist.OPERATOR_SERVICE
 BLOCKED = {"status": 302, "accessBlocked": True}
 OPEN = {"status": 200, "accessBlocked": False}
+HIDDEN = {"status": 404, "accessBlocked": False}
 PREVIOUS = (
     "tunnel: t\ncredentials-file: /etc/cloudflared/t.json\ningress:\n"
     '  - hostname: "nodens.dev"\n    service: "unix:/n.sock"\n  - service: http_status:404\n'
@@ -71,7 +72,7 @@ class IngressTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
-    def run_command(self, action: str, *, probe: dict = BLOCKED, confirmed: bool = True, socket: bool = True,
+    def run_command(self, action: str, *, probe: dict = BLOCKED, leak: dict = HIDDEN, confirmed: bool = True, socket: bool = True,
                     previous: str = PREVIOUS, exposure: dict | None = None) -> tuple[int, str, str]:
         namespace = runpy.run_path(str(ROOT / "scripts" / "argus-cloudflare-activate"))
         globals_ = namespace["main"].__globals__
@@ -90,8 +91,8 @@ class CommandTests(unittest.TestCase):
                 "install_config": install,
                 "reload_cloudflared": lambda: {"ok": True},
                 "stop_cloudflared": lambda: {"ok": True},
-                "external_probe": lambda url: probe,
-                "operator_confirms_authenticated": confirmed if callable(confirmed) else lambda hosts: confirmed,
+                "external_probe": lambda url: leak if url.endswith("/api/dashboard-state") else probe,
+                "operator_confirms_status_page": confirmed if callable(confirmed) else lambda hostname: confirmed,
                 "socket_ready": lambda: socket,
                 "audit": lambda *args, **kwargs: None,
                 "sleep": lambda seconds: None,
@@ -108,8 +109,15 @@ class CommandTests(unittest.TestCase):
         self.assertIn(SERVICE, final)
         self.assertIn('hostname: "nodens.dev"', final)
 
-    def test_enable_is_undone_when_access_is_not_in_front_or_the_operator_does_not_confirm(self) -> None:
-        for options in ({"probe": OPEN}, {"confirmed": False}):
+    def test_enable_accepts_the_page_with_or_without_access_in_front(self) -> None:
+        for probe in (OPEN, BLOCKED):
+            with self.subTest(probe=probe):
+                code, final, _ = self.run_command("enable", probe=probe)
+                self.assertEqual(0, code)
+                self.assertIn(HOST, final)
+
+    def test_enable_is_undone_when_the_state_leaks_the_page_is_down_or_the_operator_does_not_confirm(self) -> None:
+        for options in ({"leak": OPEN}, {"probe": {"status": 502, "accessBlocked": False}}, {"confirmed": False}):
             with self.subTest(options=options):
                 code, final, _ = self.run_command("enable", **options)
                 self.assertEqual(2, code)
@@ -118,12 +126,12 @@ class CommandTests(unittest.TestCase):
 
     def test_a_failed_re_enable_removes_the_rule_that_was_already_live(self) -> None:
         enabled = self.run_command("enable")[1]
-        code, final, _ = self.run_command("enable", previous=enabled, probe=OPEN)
+        code, final, _ = self.run_command("enable", previous=enabled, leak=OPEN)
         self.assertEqual(2, code)
         self.assertNotIn(HOST, final)
 
     def test_an_interrupted_enable_removes_the_rule(self) -> None:
-        def interrupt(hosts: tuple[str, ...]) -> bool:
+        def interrupt(hostname: str) -> bool:
             raise KeyboardInterrupt
 
         code, final, _ = self.run_command("enable", confirmed=interrupt)

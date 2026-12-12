@@ -46,28 +46,31 @@ http://:{port} {{
 
 
 def render_operator(routes: dict[str, Any]) -> str:
-    """D034: the read-only listener. Only the tunnel connector can open its socket."""
+    """D035: the public status listener. Only the tunnel connector can open its socket."""
     api = routes["api"]
     if api.get("bind") != "127.0.0.1" or bool(api.get("public")):
         fail("control API must remain private at 127.0.0.1")
     upstream = f'{api["bind"]}:{api["port"]}'
-    return f"""# D034 read-only operator route. The socket directory is owned caddy:cloudflared, mode 2750.
-# Order matters: refuse writes, drop client credentials, check the Access token, then serve.
+    return f"""# D035 public status page (socket from D034). The socket directory is owned caddy:cloudflared, mode 2750.
+# Serves only the status directory and /api/public-status: refuse writes, drop client credentials, then serve.
 http://argus.nodens.dev {{
 \tbind unix//var/lib/argus/operator-ingress/dashboard.sock|0660
-\troot * /srv/argus/control-plane/dashboard/public
-\theader Cache-Control no-store
+\troot * /srv/argus/control-plane/status-page
+\theader {{
+\t\tCache-Control no-store
+\t\tContent-Security-Policy "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+\t\tX-Content-Type-Options nosniff
+\t\tReferrer-Policy no-referrer
+\t}}
 \troute {{
 \t\t@write not method GET HEAD
 \t\trespond @write 405
 \t\trequest_header -X-Argus-*
 \t\trequest_header -Tailscale-*
 \t\trequest_header -Cookie
-\t\tforward_auth {upstream} {{
-\t\t\turi /api/access/verify
-\t\t}}
-\t\t@state path /api/dashboard-state /api/metrics
-\t\treverse_proxy @state {upstream}
+\t\trequest_header -Cf-Access-Jwt-Assertion
+\t\t@status path /api/public-status
+\t\treverse_proxy @status {upstream}
 \t\trespond /api/* 404
 \t\tfile_server
 \t}}
@@ -101,7 +104,7 @@ def main() -> int:
         print("Private Caddy Dashboard Route")
         print("")
         print(f"Generated: {output}")
-        print(f"Operator route (D034, install steps in docs/ARGUS_OPERATOR_ROUTE.md): {operator_output}")
+        print(f"Public status route (D035, install steps in docs/ARGUS_PUBLIC_STATUS.md): {operator_output}")
         print(f"Bind: {payload['bind']}:{payload['port']}")
         print(f"API proxy: {payload['apiProxy']}")
         print("")

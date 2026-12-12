@@ -43,6 +43,7 @@ from argus_state import StateError
 
 
 AUTHENTICATED_CONFIRMATION = "authenticated session gets 200"
+STATUS_PAGE_CONFIRMATION = "status page only"
 # cloudflared has no in-place reload: it restarts, and until the tunnel re-registers the edge
 # answers 530 (or 502/503) or the connection fails. Those answers say nothing about Access yet.
 TUNNEL_NOT_READY = {502, 503, 530, "fail"}
@@ -99,6 +100,13 @@ def operator_confirms_authenticated(hostnames: tuple[str, ...]) -> bool:
     return sys.stdin.readline().strip() == AUTHENTICATED_CONFIRMATION
 
 
+def operator_confirms_status_page(hostname: str) -> bool:
+    """D035: the operator must see the public status page, not the dashboard, before the rule stays."""
+    print(f"Open https://{hostname} (through Cloudflare Access if it is still in front).", file=sys.stderr)
+    print(f'Type "{STATUS_PAGE_CONFIRMATION}" once it shows the status page and no dashboard controls:', file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip() == STATUS_PAGE_CONFIRMATION
+
+
 def cut_back(config_path: Path, previous: str, *, no_reload: bool) -> dict[str, Any]:
     """Undo a failed stage: restore the previous ingress, else serve only the 404 catch-all, else stop cloudflared."""
     attempts: dict[str, Any] = {}
@@ -142,7 +150,7 @@ def socket_ready() -> bool:
 
 
 def operator_route(action: str) -> int:
-    """D034: add or remove the operator route's one ingress rule. Enabling is kept only behind Access."""
+    """D035: add or remove the status route's one ingress rule (D034's socket). The dashboard state must not answer."""
     exposure = load_json("exposure.json")
     enable = action == "enable"
     if enable:
@@ -172,10 +180,15 @@ def operator_route(action: str) -> int:
         failure = "" if reload_result["ok"] else "cloudflared reload failed"
         if enable and not failure:
             probe = settled_probe(f"https://{OPERATOR_HOSTNAME}")
-            if not probe.get("accessBlocked"):
-                failure = "Cloudflare Access did not refuse an unauthenticated request"
-            elif not operator_confirms_authenticated(hosts):
-                failure = "operator did not confirm an authenticated 200 through Cloudflare Access"
+            # Access may still be in front during the switch (D035 step 3); either answer is acceptable here.
+            leak = external_probe(f"https://{OPERATOR_HOSTNAME}/api/dashboard-state")
+            probe = {**probe, "dashboardState": leak.get("status")}
+            if probe.get("status") != 200 and not probe.get("accessBlocked"):
+                failure = "the status page did not answer"
+            elif leak.get("status") == 200:
+                failure = "the dashboard state answered through the public hostname"
+            elif not operator_confirms_status_page(OPERATOR_HOSTNAME):
+                failure = "operator did not confirm the status page"
     except KeyboardInterrupt:
         reload_result, failure = {"ok": False}, "interrupted"
     finally:

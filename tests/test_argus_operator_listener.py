@@ -1,4 +1,4 @@
-"""D034: the read-only operator listener refuses everything but a verified GET/HEAD."""
+"""D035: the public listener serves only the status page and /api/public-status, GET/HEAD only."""
 
 from __future__ import annotations
 
@@ -29,25 +29,29 @@ class OperatorListenerTests(unittest.TestCase):
         self.caddy = self.plan.render_operator(ROUTES)
 
     def test_the_listener_is_exactly_the_reviewed_one(self) -> None:
-        # Exact on purpose: a directive added outside `route` runs before it and skips the token check.
+        # Exact on purpose: D035 allows only the status directory and one API path on this socket.
         directives = [line.strip() for line in self.caddy.splitlines() if line.strip() and not line.startswith("#")]
         self.assertEqual(
             [
                 "http://argus.nodens.dev {",
                 "bind unix//var/lib/argus/operator-ingress/dashboard.sock|0660",
-                "root * /srv/argus/control-plane/dashboard/public",
-                "header Cache-Control no-store",
+                "root * /srv/argus/control-plane/status-page",
+                "header {",
+                "Cache-Control no-store",
+                "Content-Security-Policy \"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; "
+                "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\"",
+                "X-Content-Type-Options nosniff",
+                "Referrer-Policy no-referrer",
+                "}",
                 "route {",
                 "@write not method GET HEAD",
                 "respond @write 405",
                 "request_header -X-Argus-*",
                 "request_header -Tailscale-*",
                 "request_header -Cookie",
-                "forward_auth 127.0.0.1:8099 {",
-                "uri /api/access/verify",
-                "}",
-                "@state path /api/dashboard-state /api/metrics",
-                "reverse_proxy @state 127.0.0.1:8099",
+                "request_header -Cf-Access-Jwt-Assertion",
+                "@status path /api/public-status",
+                "reverse_proxy @status 127.0.0.1:8099",
                 "respond /api/* 404",
                 "file_server",
                 "}",
@@ -56,16 +60,27 @@ class OperatorListenerTests(unittest.TestCase):
             directives,
         )
 
+    def test_the_status_directory_holds_only_the_page(self) -> None:
+        directory = ROOT / "control-plane" / "status-page"
+        self.assertEqual({"index.html", "status.js"}, {path.name for path in directory.iterdir()})
+
+    def test_the_page_reads_only_the_public_status(self) -> None:
+        script = (ROOT / "control-plane" / "status-page" / "status.js").read_text()
+        page = (ROOT / "control-plane" / "status-page" / "index.html").read_text()
+        self.assertIn('fetch("/api/public-status"', script)
+        self.assertEqual(1, script.count("fetch("))
+        self.assertNotIn("innerHTML", script)
+        for forbidden in ("/api/dashboard-state", "/api/metrics", "/api/session", "<form", "<input"):
+            self.assertNotIn(forbidden, script + page)
+
     def test_the_tailnet_route_is_unchanged_by_it(self) -> None:
         tailnet = self.plan.render(ROUTES)
         self.assertNotIn("argus.nodens.dev", tailnet)
-        self.assertNotIn("forward_auth", tailnet)
+        self.assertNotIn("status-page", tailnet)
 
-    def test_the_dashboard_goes_view_only_on_that_hostname(self) -> None:
+    def test_the_dashboard_no_longer_has_a_view_only_mode(self) -> None:
         source = (ROOT / "control-plane" / "dashboard" / "generate_dashboard.py").read_text()
-        self.assertIn('location.hostname === "argus.nodens.dev"', source)
-        style = (ROOT / "control-plane" / "dashboard" / "m5_style.py").read_text()
-        self.assertIn("[data-read-only] .session-control", style)
+        self.assertNotIn("argus.nodens.dev", source)
 
 
 if __name__ == "__main__":

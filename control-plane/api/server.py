@@ -54,6 +54,7 @@ PREVIEW_TTL_SECONDS = 60
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import argus_access_token  # noqa: E402
+import argus_public_status  # noqa: E402
 from argus_actions import (  # noqa: E402
     backup_preview,
     logs_preview,
@@ -396,6 +397,23 @@ def stage_runtime(workload: dict[str, Any]) -> dict[str, Any]:
             "lastOperationState": last[0].get("state", "") if last else "",
         },
     }
+
+
+def public_status_document() -> dict[str, Any]:
+    """D035: what argus.nodens.dev may show. Built field by field in argus_public_status."""
+    state = dashboard_state()
+    config = json.loads((ROOT / "config" / "argus" / "public-status.json").read_text())
+    listed = {workload_id for workload_id, _ in argus_public_status.public_workloads(config)}
+    workloads = [
+        stage_runtime(item) if str(item.get("id")) in listed else {"id": item.get("id")}
+        for item in state.get("workloads", [])
+    ]
+    metrics_path = ROOT / "control-plane" / "dashboard" / "public" / "metrics.json"
+    try:
+        metrics = json.loads(metrics_path.read_text())
+    except (OSError, json.JSONDecodeError):
+        metrics = {}
+    return argus_public_status.public_status(workloads, state.get("alerts"), metrics, config)
 
 
 def private_dashboard_state() -> dict[str, Any]:
@@ -853,6 +871,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200 if status else 404, status or {"error": "not found"})
         elif path == "/api/access/verify":
             self.handle_access_verify()
+        elif path == "/api/public-status":
+            try:
+                self.send_json(200, public_status_document())
+            except (OSError, ValueError) as exc:
+                print(f"public status unavailable: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                self.send_json(503, {"error": "status unavailable"})
         elif path == "/api/dashboard-state":
             self.send_json(200, private_dashboard_state())
         elif path == "/api/workloads":
