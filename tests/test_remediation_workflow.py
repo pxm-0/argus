@@ -115,15 +115,18 @@ Acceptance summaries
             self.assertNotEqual(0, self.run_guard(body).returncode, wider)
         self.assertNotEqual(0, self.run_guard(approved.replace("- [x] No Tailscale Funnel was enabled.\n", "")).returncode)
 
-    D034_ROUTE = (
-        "- [x] Approved operator route under D034: read-only Argus dashboard at argus.nodens.dev behind "
-        "Cloudflare Access through the D027 named Cloudflare tunnel; never public; no other hostname or tunnel."
+    D035_ROUTE = (
+        "- [x] Approved public status route under D035: sanitized Argus status page at argus.nodens.dev "
+        "through the D027 named Cloudflare tunnel; read-only, no sign-in, no operations; no other hostname or tunnel."
     )
 
-    def test_guard_accepts_the_d034_operator_route_only_verbatim(self) -> None:
-        approved = self.without_exposure_boxes().replace("- [x] No router ports", self.D034_ROUTE + "\n- [x] No router ports")
+    def test_guard_accepts_the_d035_status_route_only_verbatim(self) -> None:
+        approved = self.without_exposure_boxes().replace("- [x] No router ports", self.D035_ROUTE + "\n- [x] No router ports")
         self.assertEqual(0, self.run_guard(approved).returncode, self.run_guard(approved).stdout)
-        for old, wider in (("read-only Argus dashboard", "Argus dashboard and control API"), ("never public", "public")):
+        superseded = approved.replace(self.D035_ROUTE, "- [x] Approved operator route under D034: read-only Argus dashboard at argus.nodens.dev behind "
+            "Cloudflare Access through the D027 named Cloudflare tunnel; never public; no other hostname or tunnel.")
+        self.assertNotEqual(0, self.run_guard(superseded).returncode, "D034 line still accepted")
+        for old, wider in (("sanitized Argus status page", "Argus dashboard"), ("no sign-in, no operations", "with sign-in")):
             self.assertNotEqual(0, self.run_guard(approved.replace(old, wider)).returncode, wider)
         self.assertNotEqual(0, self.run_guard(approved.replace("- [x] No router ports were opened.\n", "")).returncode)
 

@@ -357,7 +357,7 @@ In detail:
 
 ### D034: Show the dashboard, read-only, at argus.nodens.dev behind Cloudflare Access
 
-**Status:** Accepted 2026-12-11 by the operator. Tracking: [#523](https://github.com/pxm-0/argus/issues/523), [#524](https://github.com/pxm-0/argus/issues/524), [#525](https://github.com/pxm-0/argus/issues/525), [#526](https://github.com/pxm-0/argus/issues/526). Accepting it enables nothing: each rollout step lands through its own PR. It partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and amends D027's "the dashboard and control API stay tailnet-only", for this read-only route only.
+**Status:** Accepted 2026-12-11 by the operator; superseded by D035 on 2026-12-13. Tracking: [#523](https://github.com/pxm-0/argus/issues/523), [#524](https://github.com/pxm-0/argus/issues/524), [#525](https://github.com/pxm-0/argus/issues/525), [#526](https://github.com/pxm-0/argus/issues/526). Accepting it enables nothing: each rollout step lands through its own PR. It partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md` and amends D027's "the dashboard and control API stay tailnet-only", for this read-only route only.
 
 **Decision:** The operator may view the Argus dashboard at `argus.nodens.dev` through the existing D027 named tunnel. It is never public and it cannot operate anything. In detail:
 
@@ -378,6 +378,36 @@ In detail:
 - On `oreochiserver`, a request sent straight to the route's socket without a valid token is refused, and every method other than `GET` and `HEAD` is refused with one.
 - An unauthenticated probe of the hostname is blocked by Access; the operator confirms the dashboard loads through it.
 - Rollback rehearsed by removing the ingress rule and restarting the connector, after which `nodens.dev` serves again.
+
+### D035: Replace the D034 operator view with a public, sanitized status page at argus.nodens.dev
+
+**Status:** Accepted 2026-12-13 by the operator. Tracking: [#543](https://github.com/pxm-0/argus/issues/543), [#544](https://github.com/pxm-0/argus/issues/544), [#545](https://github.com/pxm-0/argus/issues/545). Accepting it enables nothing: the build and the rollout each land through their own PR. It supersedes D034, partly supersedes the P0 hard rules in `CLAUDE.md` and `docs/PR_WORKFLOW.md`, and amends D027's "the dashboard and control API stay tailnet-only" for this one page.
+
+**Decision:** `argus.nodens.dev` serves a public status page that anyone can open without signing in. It shows only facts chosen field by field, and it cannot operate anything. In detail:
+
+- The route keeps D034's listener socket, ingress rule and exposure declaration (`operatorRoute`), so nothing new is reachable from the connector. It stays out of `publicAllowlist`: no workload can be promoted through it.
+- The listener serves one static directory that holds only the status page, and one API path, `/api/public-status`. It accepts only `GET` and `HEAD` and drops cookies, tailnet identity and `X-Argus-*` headers. The full dashboard, its state, metrics files and every other API path answer 404 on it.
+- `/api/public-status` builds a new document from named fields. Nothing is passed through from the dashboard state. It may hold only:
+  - workloads named in a reviewed public list (`config/argus/public-status.json`), each under the label that list gives it;
+  - for each of those, health (healthy, failing, stale, unknown) with the time of the last check, and whether its running image matches its pin;
+  - how many workloads are not listed, without names;
+  - the number of open alerts, without details;
+  - host uptime, load, and CPU, memory and root-disk use as percentages.
+- It never holds addresses, ports, URLs, routes, hostnames other than its own, trust domains, image digests, paths, backup settings, audit events, actor identities, alert text or error messages. A test fails the build if any other field appears.
+- Cloudflare Access is removed from the hostname once the page is live. Anything that needs a login stays on the tailnet.
+- Operating Argus through this hostname, or showing anything beyond the list above, needs a new decision.
+- Tailscale stays the operator's control path. Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned.
+
+**Reason:** The operator wants to check the estate at a glance from any device without signing in. D034's view needed an Access login and showed details that would help an attacker plan. A short, allowlisted summary covers monitoring and leaves nothing worth protecting behind a login.
+
+**Threat model, plan and rollback:** `docs/ARGUS_PUBLIC_STATUS.md`.
+
+**Verification:**
+- Tests that `/api/public-status` emits only the allowlisted fields, leaves out unlisted workloads, and never contains digests, addresses, paths or identities taken from a sample of the real dashboard state.
+- A listener test that the public socket serves only the status directory and `/api/public-status`, and refuses other methods.
+- On `oreochiserver`, before Access is removed: requests sent straight to the socket return the page and the status document, and 404 for `/api/dashboard-state`, `/api/metrics`, `/metrics.json`, `/app.js` and `/index.html` of the dashboard.
+- After Access is removed: an unauthenticated probe of the hostname returns the page, and the same 404 paths hold through Cloudflare.
+- Rollback rehearsed: disabling the operator route cuts the hostname to the 404 catch-all while `nodens.dev` keeps serving.
 
 ## Viability Evidence
 
