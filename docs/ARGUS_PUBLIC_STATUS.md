@@ -35,10 +35,10 @@ anyone -> Cloudflare edge (TLS) -> named tunnel (outbound from the host)
 | --- | --- |
 | A new field in the dashboard state leaks through | The endpoint builds a new document from named fields and never copies the state. A test pins the exact keys at every level and fails on any other. |
 | A private workload appears by name | Only workloads in the reviewed public list appear, under the label that list gives. Unlisted ones are counted, never named. Adding one is a reviewed config change. |
-| Details hide inside allowed fields | Health is one of four fixed words, sync is true, false or unknown, times are UTC timestamps, host figures are rounded numbers. No free text from the state is passed on. A test feeds a state sample and checks that no digest, address, path or identity survives. |
-| Dashboard files served by mistake | The listener's root is the status directory, which holds only the page; the dashboard's directory is not under it. Every other API path answers 404. |
+| Details hide inside allowed fields | Health is one of four fixed words, sync is true, false or unknown, times are UTC timestamps, host figures are rounded numbers. No free text from the state is passed on, and a failure answers a fixed 503 body. A test feeds a state sample and checks that no digest, address, path or identity survives. |
+| Dashboard files served by mistake | The listener's root is the status directory, which holds only the page (a test pins its contents); the dashboard's directory is not under it. Every other API path answers 404. Enabling the route fails if any of a list of private paths answers 200, or, without Access in front, anything but 404. |
 | Someone changes state through the hostname | Only `GET` and `HEAD` pass. Cookies and identity headers are dropped and the proxy credential is never added, so no session can exist. The one API path is read-only. |
-| Load from the internet on the control API | The document is built from files the API already reads, and Cloudflare sits in front. If abuse shows up, cache at the listener first. |
+| Load from the internet on the control API | The API builds the document at most once every 10 seconds and serves that copy to every request in between, so a flood costs one build per window. Cloudflare sits in front. |
 | Route promoted to a workload's public route | It stays out of `publicAllowlist`; the ingress check accepts the hostname only as the declared route with its own socket. |
 | Connector compromise reaches the control plane | The connector still gains one socket and no other path, and that socket now answers only public data. |
 

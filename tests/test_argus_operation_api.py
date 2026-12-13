@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import shutil
 import os
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -531,6 +533,27 @@ class OperationApiTests(unittest.TestCase):
         self.assertEqual(200, self.responses[-1][0])
         history = self.responses[-1][1]["operations"]
         self.assertEqual([operation_id], [item["operation_id"] for item in history])
+
+    def test_public_status_is_built_once_per_ttl(self) -> None:
+        calls = []
+        with patch.object(self.server, "public_status_document", lambda: calls.append(1) or {"workloads": []}):
+            self.handler.path = "/api/public-status"
+            self.handler.handle_get()
+            self.handler.handle_get()
+            self.assertEqual([(200, {"workloads": []})] * 2, self.responses)
+            self.assertEqual(1, len(calls))
+            self.server._public_status_cache["at"] -= self.server.PUBLIC_STATUS_TTL_SECONDS
+            self.handler.handle_get()
+            self.assertEqual(2, len(calls))
+
+    def test_public_status_failure_names_nothing(self) -> None:
+        def broken() -> dict:
+            raise KeyError("/srv/argus/secret")
+
+        with patch.object(self.server, "public_status_document", broken), redirect_stderr(io.StringIO()):
+            self.handler.path = "/api/public-status"
+            self.handler.handle_get()
+        self.assertEqual([(503, {"error": "status unavailable"})], self.responses)
 
     def test_global_operations_list_requires_session_filters_and_clamps(self) -> None:
         first = self.create_operation()
