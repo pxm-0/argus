@@ -59,17 +59,18 @@ For server-required tasks, verification must come from `oreochiserver` unless th
 P0 PRs must not:
 
 - enable Tailscale Funnel
-- start or enable Cloudflare tunnels, or create DNS records, other than for the D027, D032 and D035 routes
+- start or enable Cloudflare tunnels, or create DNS records, other than for the D027, D032, D035 and D036 routes
 - open router ports
-- expose the dashboard, control API, Docker socket, PostgreSQL, or workload internals publicly (D035's sanitized status page is the one exception, and only for the fields it lists)
+- expose the dashboard, control API, Docker socket, PostgreSQL, or workload internals publicly (exceptions: D035's sanitized status page, only for the fields it lists, and D036's control panel, only behind Cloudflare Access and the Argus sign-in)
 - restart services unless the task explicitly allows it and the PR documents the command
 
-Cloudflare work is plan-only except for the routes authorized by D027 (`docs/NODENS_PUBLIC_ROUTE.md`), D032 (`docs/CONCORDANCE_PUBLIC_ROUTE.md`) and D035 (`docs/ARGUS_PUBLIC_STATUS.md`), all in `docs/ARGUS_V1_DECISIONS.md`. A PR that changes one of those routes replaces the three exposure confirmations (tunnel, DNS, public route) with that route's exact line, which the PR guard checks; Funnel and router-port confirmations stay mandatory:
+Cloudflare work is plan-only except for the routes authorized by D027 (`docs/NODENS_PUBLIC_ROUTE.md`), D032 (`docs/CONCORDANCE_PUBLIC_ROUTE.md`), D035 (`docs/ARGUS_PUBLIC_STATUS.md`) and D036 (`docs/ARGUS_CONTROL_ROUTE.md`), all in `docs/ARGUS_V1_DECISIONS.md`. A PR that changes one of those routes replaces the three exposure confirmations (tunnel, DNS, public route) with that route's exact line, which the PR guard checks; Funnel and router-port confirmations stay mandatory:
 
 ```text
 - [x] Approved public route under D027: nodens-production at nodens.dev and www.nodens.dev through a named Cloudflare tunnel; no other workload, hostname or tunnel.
 - [x] Approved public route under D032: concordance-archive at concordance.nodens.dev through the D027 named Cloudflare tunnel; no other workload, hostname or tunnel.
 - [x] Approved public status route under D035: sanitized Argus status page at argus.nodens.dev through the D027 named Cloudflare tunnel; read-only, no sign-in, no operations; no other hostname or tunnel.
+- [x] Approved control route under D036: Argus control panel at arguscontrol.nodens.dev behind Cloudflare Access and Argus sign-in through the D027 named Cloudflare tunnel; no other hostname or tunnel.
 ```
 
 Caddy changes must be backed up and validated before reload.

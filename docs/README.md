@@ -26,6 +26,7 @@ or branch in them is not current guidance unless a current document repeats it.
 - [`CONCORDANCE_PUBLIC_ROUTE.md`](CONCORDANCE_PUBLIC_ROUTE.md) — D032 Concordance archive public route: threat model, stages and rollback.
 - [`CONCORDANCE_EDITOR_EGRESS.md`](CONCORDANCE_EDITOR_EGRESS.md) — D033 Concordance editor login egress: threat model and rollback.
 - [`ARGUS_PUBLIC_STATUS.md`](ARGUS_PUBLIC_STATUS.md) — D035 public, sanitized status page at argus.nodens.dev: threat model, plan and rollback.
+- [`ARGUS_CONTROL_ROUTE.md`](ARGUS_CONTROL_ROUTE.md) — D036 control panel at arguscontrol.nodens.dev behind Cloudflare Access and Argus sign-in: threat model, plan and rollback.
 - [`ARGUS_OPERATOR_ROUTE.md`](ARGUS_OPERATOR_ROUTE.md) — D034 read-only dashboard behind Cloudflare Access (superseded by D035): listener, socket and rollout record.
 - [`CONCORDANCE_EDITOR.md`](CONCORDANCE_EDITOR.md) — Concordance editor staging and prod workloads: shape, host setup, first release.
 - [`TRUST_SPLITS.md`](TRUST_SPLITS.md) — D030 sandbox, staging and prod splits: threat model, phases and rollback.

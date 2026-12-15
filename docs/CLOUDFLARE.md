@@ -14,6 +14,10 @@ reachable through Cloudflare are the entries in `cloudflare.publicAllowlist` in
 allowlist: a sanitized, read-only Argus status page with no login. See
 [ARGUS_PUBLIC_STATUS.md](ARGUS_PUBLIC_STATUS.md).
 
+[D036](ARGUS_V1_DECISIONS.md) adds the full control panel at
+`arguscontrol.nodens.dev`, only behind Cloudflare Access and the Argus sign-in.
+See [ARGUS_CONTROL_ROUTE.md](ARGUS_CONTROL_ROUTE.md).
+
 ## Standing Rules
 
 - Named tunnels only. Quick Tunnels (`allowQuickTunnels`) stay `false`.
@@ -21,7 +25,8 @@ allowlist: a sanitized, read-only Argus status page with no login. See
 - Creating the tunnel and its DNS records are operator steps at Cloudflare;
   Argus never creates them.
 - Never expose the dashboard, the control API, PostgreSQL, the Docker socket or
-  host SSH. The one exception is D035's status page, which shows only the fields D035 lists.
+  host SSH. The exceptions are D035's status page, which shows only the fields D035 lists,
+  and D036's control panel, only behind Cloudflare Access and the Argus sign-in.
   The control API still accepts only `none`, `local` and `tailnet`;
   Cloudflare states are CLI-only.
 - Every ingress config ends in an `http_status:404` catch-all and names only

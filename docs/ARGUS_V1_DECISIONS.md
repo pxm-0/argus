@@ -409,6 +409,32 @@ In detail:
 - After Access is removed: an unauthenticated probe of the hostname returns the page, and the same 404 paths hold through Cloudflare.
 - Rollback rehearsed: disabling the operator route cuts the hostname to the 404 catch-all while `nodens.dev` keeps serving.
 
+### D036: Serve the Argus control panel at arguscontrol.nodens.dev behind Cloudflare Access and Argus sign-in
+
+**Status:** Accepted 2026-12-15 by the operator. Accepting it enables nothing: the build and the rollout each land through their own PR. It amends D027's and D035's "the dashboard, the control API's operations and sign-in stay tailnet-only" for this one hostname. D035's public status page is unchanged.
+
+**Decision:** `arguscontrol.nodens.dev` serves the full Argus dashboard and control API, the same as the tailnet dashboard, behind two independent checks. In detail:
+
+- Cloudflare Access guards the hostname: one-time PIN to the operator's email address, no other identity on the allow rule.
+- The origin verifies the Access token on every request (signature, issuer, audience, expiry) and takes the operator identity only from it. Issuer, audience and key URL come from server configuration. The D034 verifier is restored for this.
+- The Argus sign-in (bootstrap token plus TOTP), sessions, CSRF tokens, lockout and operation policy apply unchanged. A passed Access login alone unlocks nothing.
+- The route has its own listener socket and its own exposure declaration (`controlRoute`), out of `publicAllowlist`. The listener deletes client `X-Argus-*`, `Tailscale-*` and identity headers and adds the proxy credential itself.
+- The API's allowed origins become the tailnet URL and `https://arguscontrol.nodens.dev`, nothing else.
+- It offers no operation the tailnet dashboard does not. Adding one, another hostname, or dropping either check needs a new decision.
+- Tailscale stays a control path. Funnel, Quick Tunnels, router port forwards and inbound listeners stay banned.
+
+**Reason:** The operator wants to operate Argus from devices that are not on the tailnet. Access keeps strangers off the origin entirely; the Argus sign-in keeps a stolen email or Cloudflare account from being enough.
+
+**Threat model, plan and rollback:** `docs/ARGUS_CONTROL_ROUTE.md`.
+
+**Verification:**
+- Verifier tests: bad signature, wrong audience or issuer, expired token, unknown or disabled operator, and missing config all refuse.
+- A listener test that the control socket strips client identity headers and sets identity only from the verified Access result.
+- An origin test that only the two allowed origins pass.
+- On `oreochiserver`, before the route is enabled: requests straight to the socket without a valid Access token get no identity and cannot sign in or operate.
+- After enabling: an unauthenticated probe of the hostname gets the Access login, not the dashboard.
+- Rollback rehearsed: disabling the control route cuts the hostname to the 404 catch-all while `nodens.dev` and `argus.nodens.dev` keep serving.
+
 ## Viability Evidence
 
 Evidence was collected read-only from the primary host on 2026-07-14. Detailed output remains in the private task transcript and must be recollected under the server-required issue before it is used as acceptance evidence.

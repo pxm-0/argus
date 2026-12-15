@@ -130,6 +130,15 @@ Acceptance summaries
             self.assertNotEqual(0, self.run_guard(approved.replace(old, wider)).returncode, wider)
         self.assertNotEqual(0, self.run_guard(approved.replace("- [x] No router ports were opened.\n", "")).returncode)
 
+    def test_guard_accepts_the_d036_control_route_only_verbatim(self) -> None:
+        line = ("- [x] Approved control route under D036: Argus control panel at arguscontrol.nodens.dev behind "
+                "Cloudflare Access and Argus sign-in through the D027 named Cloudflare tunnel; no other hostname or tunnel.")
+        approved = self.without_exposure_boxes().replace("- [x] No router ports", line + "\n- [x] No router ports")
+        self.assertEqual(0, self.run_guard(approved).returncode, self.run_guard(approved).stdout)
+        for old, wider in (("behind Cloudflare Access and Argus sign-in", "behind Argus sign-in"),
+                           ("arguscontrol.nodens.dev", "*.nodens.dev"), ("no other hostname or tunnel.", "")):
+            self.assertNotEqual(0, self.run_guard(approved.replace(old, wider)).returncode, wider)
+
     def test_current_documentation_has_distinct_paths(self) -> None:
         index = (ROOT / "docs" / "README.md").read_text()
         for heading in ("## Operator", "## Contributor", "## Architecture", "## Historical Record"):
