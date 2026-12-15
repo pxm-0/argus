@@ -10,6 +10,7 @@ import base64
 import binascii
 import http.client
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -37,7 +38,7 @@ class AccessTokenError(ValueError):
 
 
 def _decode(part: str) -> bytes:
-    if not BASE64URL.match(part):
+    if not BASE64URL.fullmatch(part):
         raise AccessTokenError("token is not base64url")
     try:
         return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
@@ -176,7 +177,7 @@ class Verifier:
             raise AccessTokenError("token issuer is wrong")
         if self.audience not in (audience if isinstance(audience, list) else [audience]):
             raise AccessTokenError("token audience is wrong")
-        if not isinstance(expires, (int, float)) or expires <= now:
+        if not isinstance(expires, (int, float)) or not math.isfinite(expires) or expires <= now:
             raise AccessTokenError("token is expired")
         if not isinstance(not_before, (int, float)) or not_before > now + CLOCK_SKEW_SECONDS:
             raise AccessTokenError("token is not valid yet")

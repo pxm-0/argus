@@ -107,6 +107,7 @@ class VerifierTests(unittest.TestCase):
             {"iss": "https://other.cloudflareaccess.com"},
             {"exp": NOW - 1},
             {"exp": "never"},
+            {"exp": float("inf")},
             {"nbf": NOW + 3600},
             {"email": "someone@example.invalid"},
             {"email": None},

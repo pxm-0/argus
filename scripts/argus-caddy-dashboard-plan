@@ -37,6 +37,8 @@ http://:{port} {{
 \t\t\trequest_header X-Argus-Tailnet-Login {{vars.argus_tailnet_login}}
 \t\t\trequest_header X-Argus-Proxy-Token {{$ARGUS_OPERATOR_PROXY_TOKEN}}
 \t\t\trequest_header -Tailscale-*
+\t\t\t# D036: only the control listener may reach the Access identity check.
+\t\t\trespond /api/access/identity 404
 \t\t\treverse_proxy {api["bind"]}:{api["port"]}
 \t\t}}
 \t}}

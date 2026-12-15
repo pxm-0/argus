@@ -78,6 +78,11 @@ class OperatorListenerTests(unittest.TestCase):
         self.assertNotIn("argus.nodens.dev", tailnet)
         self.assertNotIn("status-page", tailnet)
 
+    def test_the_tailnet_route_never_reaches_the_access_identity_check(self) -> None:
+        # D036 review: tailnet callers could otherwise tie up the verifier the control route depends on.
+        tailnet = self.plan.render(ROUTES)
+        self.assertLess(tailnet.index("respond /api/access/identity 404"), tailnet.index("reverse_proxy"))
+
     def test_the_dashboard_no_longer_has_a_view_only_mode(self) -> None:
         source = (ROOT / "control-plane" / "dashboard" / "generate_dashboard.py").read_text()
         self.assertNotIn("argus.nodens.dev", source)
