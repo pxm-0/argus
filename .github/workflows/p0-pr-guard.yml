@@ -38,9 +38,9 @@ jobs:
               "- [x] No Tailscale Funnel was enabled.",
               "- [x] No router ports were opened.",
           ]
-          # D027, D032 and D035 (docs/ARGUS_V1_DECISIONS.md) authorize two public workload routes and
-          # one sanitized status page; only those exact declarations may stand in for the three
-          # exposure confirmations.
+          # D027, D032, D035 and D036 (docs/ARGUS_V1_DECISIONS.md) authorize two public workload routes,
+          # one sanitized status page and one Access-guarded control panel; only those exact
+          # declarations may stand in for the three exposure confirmations.
           approved_routes = (
               "- [x] Approved public route under D027: nodens-production at nodens.dev and www.nodens.dev "
               "through a named Cloudflare tunnel; no other workload, hostname or tunnel.",
@@ -48,6 +48,8 @@ jobs:
               "through the D027 named Cloudflare tunnel; no other workload, hostname or tunnel.",
               "- [x] Approved public status route under D035: sanitized Argus status page at argus.nodens.dev "
               "through the D027 named Cloudflare tunnel; read-only, no sign-in, no operations; no other hostname or tunnel.",
+              "- [x] Approved control route under D036: Argus control panel at arguscontrol.nodens.dev behind "
+              "Cloudflare Access and Argus sign-in through the D027 named Cloudflare tunnel; no other hostname or tunnel.",
           )
           if not any(route in body for route in approved_routes):
               required += [
