@@ -56,19 +56,19 @@ Residual risks:
 Each step is one PR or one operator action, verified before the next. Nothing
 changes for visitors before step 3.
 
-- [ ] 1. Accept D035; amend the hard rules in `CLAUDE.md`, `docs/PR_WORKFLOW.md`,
+- [x] 1. Accept D035; amend the hard rules in `CLAUDE.md`, `docs/PR_WORKFLOW.md`,
       the PR template, the PR guard, `docs/CLOUDFLARE.md` and
       `docs/NODENS_PUBLIC_ROUTE.md`. Verify: the guard accepts the new route line
       and still rejects wider ones.
-- [ ] 2. Build `/api/public-status` and its public list, the status page, the
+- [x] 2. Build `/api/public-status` and its public list, the status page, the
       listener change, and an activation probe that expects the page instead of
       an Access refusal. Remove the dashboard's view-only branch, which nothing
       serves any more. Verify: field-allowlist and listener tests; on the server,
       the socket checks in the D035 verification list while Access is still on.
-- [ ] 3. Operator: remove the Cloudflare Access application for
+- [x] 3. Operator: remove the Cloudflare Access application for
       `argus.nodens.dev`. Verify: an unauthenticated probe returns the page, and
       the 404 paths hold through Cloudflare.
-- [ ] 4. Cleanup PR: remove the Access token check (`/api/access/verify`, its
+- [x] 4. Cleanup PR: remove the Access token check (`/api/access/verify`, its
       module, config and tests), which nothing calls after step 3.
 
 Out of scope: operations or sign-in through this hostname, any field not listed
