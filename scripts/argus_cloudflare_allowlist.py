@@ -25,6 +25,9 @@ class AllowlistError(ValueError):
 # D034: the one Access-only operator route. Fixed here so config can switch it on but never repoint it.
 OPERATOR_HOSTNAME = "argus.nodens.dev"
 OPERATOR_SERVICE = "unix:/var/lib/argus/operator-ingress/dashboard.sock"
+# D036: the one control route, behind Cloudflare Access. Fixed here for the same reason.
+CONTROL_HOSTNAME = "arguscontrol.nodens.dev"
+CONTROL_SERVICE = "unix:/var/lib/argus/operator-ingress/control.sock"
 
 
 def cloudflare_provider(exposure: dict[str, Any]) -> dict[str, Any]:
@@ -34,6 +37,10 @@ def cloudflare_provider(exposure: dict[str, Any]) -> dict[str, Any]:
 
 def operator_route_declared(exposure: dict[str, Any]) -> bool:
     return cloudflare_provider(exposure).get("operatorRoute") == {"hostname": OPERATOR_HOSTNAME}
+
+
+def control_route_declared(exposure: dict[str, Any]) -> bool:
+    return cloudflare_provider(exposure).get("controlRoute") == {"hostname": CONTROL_HOSTNAME}
 
 
 def public_allowlist(exposure: dict[str, Any]) -> dict[str, tuple[str, ...]]:
@@ -58,6 +65,8 @@ def public_allowlist(exposure: dict[str, Any]) -> dict[str, tuple[str, ...]]:
                 raise AllowlistError(f"publicAllowlist hostname for {workload_id} is not an exact lowercase DNS name")
             if hostname == OPERATOR_HOSTNAME:
                 raise AllowlistError("the operator route can never be public (D034)")
+            if hostname == CONTROL_HOSTNAME:
+                raise AllowlistError("the control route can never be a workload route (D036)")
         result[workload_id] = tuple(hostnames)
     return result
 
@@ -165,8 +174,14 @@ def ingress_problems(
             if rule != {"hostname": OPERATOR_HOSTNAME, "service": OPERATOR_SERVICE}:
                 problems.append("operator route must serve exactly its own socket")
             continue
+        if hostname == CONTROL_HOSTNAME and control_route_declared(exposure):
+            if rule != {"hostname": CONTROL_HOSTNAME, "service": CONTROL_SERVICE}:
+                problems.append("control route must serve exactly its own socket")
+            continue
         if rule.get("service") == OPERATOR_SERVICE:
             problems.append(f"only the operator route may use its socket: {hostname}")
+        if rule.get("service") == CONTROL_SERVICE:
+            problems.append(f"only the control route may use its socket: {hostname}")
         if host_to_workload is None:
             if hostname not in every_host:
                 problems.append(f"ingress hostname is not allowlisted: {hostname}")

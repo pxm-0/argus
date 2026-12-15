@@ -54,6 +54,7 @@ WORKLOAD_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 PREVIEW_TTL_SECONDS = 60
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import argus_access_token  # noqa: E402
 import argus_public_status  # noqa: E402
 from argus_actions import (  # noqa: E402
     backup_preview,
@@ -105,6 +106,10 @@ if DIAGNOSTIC_DELAY:
     faulthandler.dump_traceback_later(float(DIAGNOSTIC_DELAY), repeat=False)
 
 SESSIONS = SessionStore(SESSION_DB)
+# D036: None until the server config names the Access team, audience and operator; then identity refuses.
+ACCESS = argus_access_token.from_environment(os.environ)
+CONTROL_ORIGIN = "https://arguscontrol.nodens.dev"
+ACCESS_LOGIN_HEADER = "X-Argus-Access-Login"
 LEDGER = OperationLedger(
     OPERATIONS_DB,
     require_existing=os.environ.get("ARGUS_LEDGER_REQUIRE_EXISTING") == "1",
@@ -718,9 +723,28 @@ class Handler(BaseHTTPRequestHandler):
         return trusted_operator(self.headers, self.peer_host())
 
     def origin_valid(self) -> bool:
-        expected = operator_origin()
         supplied = str(self.headers.get("Origin", "")).rstrip("/")
-        return bool(expected) and secrets.compare_digest(supplied, expected)
+        # D036: the control route is the one other allowed origin, and only once its Access check is configured.
+        allowed = [operator_origin(), CONTROL_ORIGIN if ACCESS is not None else ""]
+        return any(expected and secrets.compare_digest(supplied, expected) for expected in allowed)
+
+    def handle_access_identity(self) -> None:
+        """D036: the control listener's forward_auth. Returns the verified operator email; creates no session."""
+        reason = "access check is not configured"
+        if self.peer_host() not in {"127.0.0.1", "::1"}:
+            reason = "peer is not loopback"
+        elif ACCESS is not None:
+            try:
+                email = ACCESS.verify(str(self.headers.get("Cf-Access-Jwt-Assertion", "")))
+            except argus_access_token.AccessTokenError as exc:
+                reason = str(exc)
+            else:
+                if enabled_operator(email) is not None:
+                    self.send_json(200, {"ok": True}, headers={ACCESS_LOGIN_HEADER: email})
+                    return
+                reason = "operator is not an enabled owner"
+        print(f"access identity refused: {reason}")
+        self.send_json(403, {"error": "verified Access identity required"})
 
     def current_session(self) -> Session | None:
         return self.session_restoration().session
@@ -864,6 +888,8 @@ class Handler(BaseHTTPRequestHandler):
                 or read_estate_refresh_request(ROOT, estate_refresh_match.group(1))
             )
             self.send_json(200 if status else 404, status or {"error": "not found"})
+        elif path == "/api/access/identity":
+            self.handle_access_identity()
         elif path == "/api/public-status":
             try:
                 document = cached_public_status()

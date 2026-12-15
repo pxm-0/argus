@@ -25,6 +25,9 @@
       "operatorRoute": {
         "hostname": "argus.nodens.dev"
       },
+      "controlRoute": {
+        "hostname": "arguscontrol.nodens.dev"
+      },
       "publicAllowlist": [
         {
           "workloadId": "nodens-production",
