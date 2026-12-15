@@ -362,6 +362,9 @@ def confirmation_phrase(
     return phrases.get(operation_type, "")
 
 
+M5_HEALTH_ROOT = Path("/var/lib/argus/m5-health")
+
+
 def observed_health(workload: dict[str, Any], refreshes: list[dict[str, Any]]) -> dict[str, Any]:
     """Live last-health from the newest finished health.refresh (newest-first rows); read-only.
 
@@ -375,8 +378,29 @@ def observed_health(workload: dict[str, Any], refreshes: list[dict[str, Any]]) -
         ok = operation["state"] == "succeeded" and isinstance(reported, dict) and reported.get("ok") is True
         observed_at = operation.get("finished_at") or operation.get("created_at") or ""
         return {**health, "lastObservedAt": observed_at, "ok": ok, "observedFrom": "ledger"}
+    reconciled = m5_reconcile_health(str(workload.get("id", "")))
+    if reconciled is not None:
+        return {**health, **reconciled, "observedFrom": "m5-reconcile"}
     fallback = (workload.get("migration") or {}).get("lastHealthCheck", "")
     return {**health, "lastObservedAt": fallback, "ok": None, "observedFrom": "migration"}
+
+
+def m5_reconcile_health(workload_id: str) -> dict[str, Any] | None:
+    """The root reconcile timer's last outcome for the M5 workloads that typed health skips."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", workload_id):
+        return None
+    try:
+        record = json.loads((M5_HEALTH_ROOT / f"{workload_id}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    if (
+        not isinstance(record, dict)
+        or record.get("workloadId") != workload_id
+        or not isinstance(record.get("ok"), bool)
+        or not isinstance(record.get("observedAt"), str)
+    ):
+        return None
+    return {"lastObservedAt": record["observedAt"], "ok": record["ok"]}
 
 
 def stage_runtime(workload: dict[str, Any]) -> dict[str, Any]:

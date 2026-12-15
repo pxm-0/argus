@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import importlib.machinery
@@ -32,6 +33,8 @@ from argus_sandbox_firewall import FirewallOperationError, active_connectivity, 
 ROOT = Path("/srv/argus")
 STATE_ROOT = Path("/var/lib/argus/migration-cutovers")
 RUNTIME_ROOT = Path("/var/lib/argus/migration-runtime")
+# World-readable reconcile outcome; the control API shows it as these workloads' health.
+HEALTH_ROOT = Path("/var/lib/argus/m5-health")
 # Sealed credential delivery: root-owned, sandbox-group-readable, never a
 # /home/oreo bind. Operators provision one directory per workload here.
 CREDENTIAL_ROOT = Path("/etc/argus/workload-credentials")
@@ -2399,6 +2402,20 @@ def reconcile(workload: str) -> dict:
     }
 
 
+def record_reconcile_health(workload: str, ok: bool) -> None:
+    ensure_root_anchor(HEALTH_ROOT, mode=0o755)
+    path = HEALTH_ROOT / f"{workload}.json"
+    temporary = HEALTH_ROOT / f".{path.name}.{os.getpid()}.{time.time_ns()}"
+    record = {
+        "schemaVersion": 1,
+        "workloadId": workload,
+        "observedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "ok": ok,
+    }
+    atomic_write(temporary, (json.dumps(record, sort_keys=True) + "\n").encode(), mode=0o644)
+    os.replace(temporary, path)
+
+
 def egress_policy_drift(spec: dict) -> bool:
     """Report whether persisted policy matches the declarations.
 
@@ -2595,7 +2612,16 @@ def main() -> int:
         elif arguments.rollback:
             result = rollback(arguments.workload)
         elif arguments.reconcile:
-            result = reconcile(arguments.workload)
+            try:
+                result = reconcile(arguments.workload)
+            except InterruptedError:
+                raise
+            except Exception:
+                # Best effort: never let the health record hide the reconcile error.
+                with contextlib.suppress(OSError, CutoverError):
+                    record_reconcile_health(arguments.workload, False)
+                raise
+            record_reconcile_health(arguments.workload, True)
         elif arguments.apply_egress:
             result = apply_egress(arguments.workload)
         elif arguments.refresh:
