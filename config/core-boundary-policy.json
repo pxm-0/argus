@@ -18,7 +18,7 @@
   "dependencyPolicy": {
     "mode": "python-standard-library-only",
     "allowedThirdPartyImports": [],
-    "expectedSbomDigest": "sha256:46ffd06804fb0a0ae68faa54c378fde9ea9bbd2aaeaebef6f2db57d5f89f6f7e"
+    "expectedSbomDigest": "sha256:f0384fb8ea2ecaf91dfa669ece4de30afbe2cdd75f54bc67a2729419b1132822"
   },
   "dynamicLoadPolicy": {
     "default": "deny",
