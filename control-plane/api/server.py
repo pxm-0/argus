@@ -54,7 +54,6 @@ WORKLOAD_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 PREVIEW_TTL_SECONDS = 60
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import argus_access_token  # noqa: E402
 import argus_public_status  # noqa: E402
 from argus_actions import (  # noqa: E402
     backup_preview,
@@ -106,8 +105,6 @@ if DIAGNOSTIC_DELAY:
     faulthandler.dump_traceback_later(float(DIAGNOSTIC_DELAY), repeat=False)
 
 SESSIONS = SessionStore(SESSION_DB)
-# D034: None until the server config names the Access team, audience and operator; then verify refuses.
-ACCESS = argus_access_token.from_environment(os.environ)
 LEDGER = OperationLedger(
     OPERATIONS_DB,
     require_existing=os.environ.get("ARGUS_LEDGER_REQUIRE_EXISTING") == "1",
@@ -720,24 +717,6 @@ class Handler(BaseHTTPRequestHandler):
     def operator(self) -> dict[str, str] | None:
         return trusted_operator(self.headers, self.peer_host())
 
-    def handle_access_verify(self) -> None:
-        """The operator route's gate (Caddy forward_auth). It creates no session and grants nothing else."""
-        reason = "access check is not configured"
-        if self.peer_host() not in {"127.0.0.1", "::1"}:
-            reason = "peer is not loopback"
-        elif ACCESS is not None:
-            try:
-                email = ACCESS.verify(str(self.headers.get("Cf-Access-Jwt-Assertion", "")))
-            except argus_access_token.AccessTokenError as exc:
-                reason = str(exc)
-            else:
-                if enabled_operator(email) is not None:
-                    self.send_json(200, {"ok": True})
-                    return
-                reason = "operator is not an enabled owner"
-        print(f"access verify refused: {reason}")
-        self.send_json(403, {"error": "verified Access identity required"})
-
     def origin_valid(self) -> bool:
         expected = operator_origin()
         supplied = str(self.headers.get("Origin", "")).rstrip("/")
@@ -885,8 +864,6 @@ class Handler(BaseHTTPRequestHandler):
                 or read_estate_refresh_request(ROOT, estate_refresh_match.group(1))
             )
             self.send_json(200 if status else 404, status or {"error": "not found"})
-        elif path == "/api/access/verify":
-            self.handle_access_verify()
         elif path == "/api/public-status":
             try:
                 document = cached_public_status()
