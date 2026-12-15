@@ -37,6 +37,8 @@ http://:{port} {{
 \t\t\trequest_header X-Argus-Tailnet-Login {{vars.argus_tailnet_login}}
 \t\t\trequest_header X-Argus-Proxy-Token {{$ARGUS_OPERATOR_PROXY_TOKEN}}
 \t\t\trequest_header -Tailscale-*
+\t\t\t# D036: only the control listener may reach the Access identity check.
+\t\t\trespond /api/access/identity 404
 \t\t\treverse_proxy {api["bind"]}:{api["port"]}
 \t\t}}
 \t}}
@@ -78,6 +80,48 @@ http://argus.nodens.dev {{
 """
 
 
+def render_control(routes: dict[str, Any]) -> str:
+    """D036: the control panel listener. Identity comes only from the verified Access token, never from the client."""
+    api = routes["api"]
+    if api.get("bind") != "127.0.0.1" or bool(api.get("public")):
+        fail("control API must remain private at 127.0.0.1")
+    upstream = f'{api["bind"]}:{api["port"]}'
+    return f"""# D036 control panel behind Cloudflare Access. The socket directory is owned caddy:cloudflared, mode 2750.
+# Order matters: drop client identity, let the API verify the Access token, set identity from that answer only.
+http://arguscontrol.nodens.dev {{
+\tbind unix//var/lib/argus/operator-ingress/control.sock|0660
+\troot * /srv/argus/control-plane/dashboard/public
+\theader {{
+\t\tCache-Control no-store
+\t\tContent-Security-Policy "frame-ancestors 'none'"
+\t\tX-Content-Type-Options nosniff
+\t\tReferrer-Policy no-referrer
+\t}}
+\troute {{
+\t\t# Preserve only the two client-supplied Argus CSRF headers.
+\t\tvars {{
+\t\t\targus_csrf {{http.request.header.X-Argus-CSRF}}
+\t\t\targus_csrf_bootstrap {{http.request.header.X-Argus-CSRF-Bootstrap}}
+\t\t}}
+\t\trequest_header -X-Argus-*
+\t\trequest_header -Tailscale-*
+\t\tforward_auth {upstream} {{
+\t\t\turi /api/access/identity
+\t\t\tcopy_headers X-Argus-Access-Login
+\t\t}}
+\t\trequest_header X-Argus-Tailnet-Login {{http.request.header.X-Argus-Access-Login}}
+\t\trequest_header -X-Argus-Access-Login
+\t\trequest_header -Cf-Access-Jwt-Assertion
+\t\trequest_header X-Argus-CSRF {{vars.argus_csrf}}
+\t\trequest_header X-Argus-CSRF-Bootstrap {{vars.argus_csrf_bootstrap}}
+\t\trequest_header X-Argus-Proxy-Token {{$ARGUS_OPERATOR_PROXY_TOKEN}}
+\t\treverse_proxy /api/* {upstream}
+\t\tfile_server
+\t}}
+}}
+"""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate the private Argus dashboard Caddy route.")
     parser.add_argument("--json", action="store_true", help="Print route metadata as JSON.")
@@ -89,10 +133,13 @@ def main() -> int:
     output.write_text(content)
     operator_output = output.with_name("operator.Caddyfile")
     operator_output.write_text(render_operator(routes))
+    control_output = output.with_name("control.Caddyfile")
+    control_output.write_text(render_control(routes))
     payload = {
         "ok": True,
         "generated": str(output),
         "operatorGenerated": str(operator_output),
+        "controlGenerated": str(control_output),
         "bind": "127.0.0.1",
         "port": routes["dashboard"]["port"],
         "apiProxy": f'{routes["api"]["bind"]}:{routes["api"]["port"]}',
@@ -105,6 +152,7 @@ def main() -> int:
         print("")
         print(f"Generated: {output}")
         print(f"Public status route (D035, install steps in docs/ARGUS_PUBLIC_STATUS.md): {operator_output}")
+        print(f"Control route (D036, install steps in docs/ARGUS_CONTROL_ROUTE.md): {control_output}")
         print(f"Bind: {payload['bind']}:{payload['port']}")
         print(f"API proxy: {payload['apiProxy']}")
         print("")

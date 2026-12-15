@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from time import monotonic, sleep
+from collections.abc import Callable
 from typing import Any
 
 from argus_admission import evaluate_current
@@ -29,10 +30,13 @@ from argus_cloudflare_activation import (
     write_evidence,
 )
 from argus_cloudflare_allowlist import (
+    CONTROL_HOSTNAME,
+    CONTROL_SERVICE,
     OPERATOR_HOSTNAME,
     OPERATOR_SERVICE,
     IngressError,
     cloudflare_provider,
+    control_route_declared,
     ingress_problems,
     operator_route_declared,
     provider_ready,
@@ -44,6 +48,7 @@ from argus_state import StateError
 
 AUTHENTICATED_CONFIRMATION = "authenticated session gets 200"
 STATUS_PAGE_CONFIRMATION = "status page only"
+LOCKED_DASHBOARD_CONFIRMATION = "controls locked until sign-in"
 # D035: paths the public listener must never serve.
 PRIVATE_PATHS = ("/api/dashboard-state", "/api/metrics", "/api/workloads", "/api/session", "/app.js", "/metrics.json", "/style.css")
 # cloudflared has no in-place reload: it restarts, and until the tunnel re-registers the edge
@@ -102,6 +107,13 @@ def operator_confirms_authenticated(hostnames: tuple[str, ...]) -> bool:
     return sys.stdin.readline().strip() == AUTHENTICATED_CONFIRMATION
 
 
+def operator_confirms_locked_dashboard(hostname: str) -> bool:
+    """D036: after the Access login, the operator must see the dashboard with its controls locked until Argus sign-in."""
+    print(f"Open https://{hostname} and pass the Cloudflare Access login.", file=sys.stderr)
+    print(f'Type "{LOCKED_DASHBOARD_CONFIRMATION}" once the dashboard shows with its controls locked:', file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip() == LOCKED_DASHBOARD_CONFIRMATION
+
+
 def operator_confirms_status_page(hostname: str) -> bool:
     """D035: the operator must see the public status page, not the dashboard, before the rule stays."""
     print(f"Open https://{hostname} (through Cloudflare Access if it is still in front).", file=sys.stderr)
@@ -151,29 +163,83 @@ def socket_ready() -> bool:
     return Path(OPERATOR_SERVICE.removeprefix("unix:")).is_socket()
 
 
+def control_socket_ready() -> bool:
+    return Path(CONTROL_SERVICE.removeprefix("unix:")).is_socket()
+
+
 def operator_route(action: str) -> int:
     """D035: add or remove the status route's one ingress rule (D034's socket). The dashboard state must not answer."""
+
+    def check() -> tuple[dict[str, Any], str]:
+        probe = settled_probe(f"https://{OPERATOR_HOSTNAME}")
+        # Access may still be in front during the switch (D035 step 3); either answer is acceptable here.
+        leaks = {path: external_probe(f"https://{OPERATOR_HOSTNAME}{path}").get("status") for path in PRIVATE_PATHS}
+        probe = {**probe, "privatePaths": leaks}
+        public = probe.get("status") == 200
+        if not public and not probe.get("accessBlocked"):
+            return probe, "the status page did not answer"
+        if any(status == 200 for status in leaks.values()):
+            return probe, "a private path answered through the public hostname"
+        if public and any(status != 404 for status in leaks.values()):
+            # Without Access in front, every private path must be refused by the listener itself.
+            return probe, "a private path did not answer 404 through the public hostname"
+        if not operator_confirms_status_page(OPERATOR_HOSTNAME):
+            return probe, "operator did not confirm the status page"
+        return probe, ""
+
+    return switch_route(
+        action, name="operator-route", hostname=OPERATOR_HOSTNAME, service=OPERATOR_SERVICE,
+        declared=operator_route_declared, socket_present=socket_ready,
+        missing_socket="the read-only listener socket is missing; install step 3 first", check=check,
+    )
+
+
+def control_route(action: str) -> int:
+    """D036: add or remove the control route's one ingress rule. Nothing on it may answer without Access."""
+
+    def check() -> tuple[dict[str, Any], str]:
+        probe = settled_probe(f"https://{CONTROL_HOSTNAME}")
+        paths = {path: external_probe(f"https://{CONTROL_HOSTNAME}{path}") for path in (*PRIVATE_PATHS, "/api/access/identity")}
+        probe = {**probe, "privatePaths": {path: answer.get("status") for path, answer in paths.items()}}
+        if not probe.get("accessBlocked") or not all(answer.get("accessBlocked") for answer in paths.values()):
+            return probe, "the control hostname answered without Cloudflare Access in front"
+        if not operator_confirms_locked_dashboard(CONTROL_HOSTNAME):
+            return probe, "operator did not confirm the locked dashboard behind Access"
+        return probe, ""
+
+    return switch_route(
+        action, name="control-route", hostname=CONTROL_HOSTNAME, service=CONTROL_SERVICE,
+        declared=control_route_declared, socket_present=control_socket_ready,
+        missing_socket="the control listener socket is missing; install the control Caddyfile first", check=check,
+    )
+
+
+def switch_route(
+    action: str, *, name: str, hostname: str, service: str, declared: Callable[[dict[str, Any]], bool],
+    socket_present: Callable[[], bool], missing_socket: str, check: Callable[[], tuple[dict[str, Any], str]],
+) -> int:
+    """Add or remove one fixed hostname's ingress rule; on any failed check end with the rule gone."""
     exposure = load_json("exposure.json")
     enable = action == "enable"
     if enable:
-        if not operator_route_declared(exposure) or not provider_ready(exposure):
-            return refuse("operator-route", "operator route is not declared or the Cloudflare provider is not ready")
-        if not socket_ready():
-            return refuse("operator-route", "the read-only listener socket is missing; install step 3 first")
+        if not declared(exposure) or not provider_ready(exposure):
+            return refuse(name, f"{name} is not declared or the Cloudflare provider is not ready")
+        if not socket_present():
+            return refuse(name, missing_socket)
     config_path = Path(str(cloudflare_provider(exposure).get("activationConfigPath") or DEFAULT_CONFIG_PATH))
-    hosts = (OPERATOR_HOSTNAME,)
+    hosts = (hostname,)
     try:
         previous = config_path.read_text(encoding="utf-8")
-        config_text = config_with_hostnames(previous, hosts, hosts if enable else (), OPERATOR_SERVICE)
+        config_text = config_with_hostnames(previous, hosts, hosts if enable else (), service)
     except (OSError, IngressError) as exc:
-        return refuse("operator-route", "existing cloudflared config is unusable", error=exc.__class__.__name__)
+        return refuse(name, "existing cloudflared config is unusable", error=exc.__class__.__name__)
     if enable:
         problems = ingress_problems(config_text, exposure)
         if problems:
-            return refuse("operator-route", "ingress would exceed the allowlist", problems=problems)
+            return refuse(name, "ingress would exceed the allowlist", problems=problems)
     validation = install_config(config_path, config_text)
     if not validation["ok"]:
-        return refuse("operator-route", "ingress validation failed", validation=validation)
+        return refuse(name, "ingress validation failed", validation=validation)
     probe: dict[str, Any] = {}
     # A dropped SSH session must run the same cleanup as Ctrl-C.
     handlers = {signum: signal.signal(signum, signal.default_int_handler) for signum in (signal.SIGHUP, signal.SIGTERM)}
@@ -181,20 +247,7 @@ def operator_route(action: str) -> int:
         reload_result = reload_cloudflared()
         failure = "" if reload_result["ok"] else "cloudflared reload failed"
         if enable and not failure:
-            probe = settled_probe(f"https://{OPERATOR_HOSTNAME}")
-            # Access may still be in front during the switch (D035 step 3); either answer is acceptable here.
-            leaks = {path: external_probe(f"https://{OPERATOR_HOSTNAME}{path}").get("status") for path in PRIVATE_PATHS}
-            probe = {**probe, "privatePaths": leaks}
-            public = probe.get("status") == 200
-            if not public and not probe.get("accessBlocked"):
-                failure = "the status page did not answer"
-            elif any(status == 200 for status in leaks.values()):
-                failure = "a private path answered through the public hostname"
-            elif public and any(status != 404 for status in leaks.values()):
-                # Without Access in front, every private path must be refused by the listener itself.
-                failure = "a private path did not answer 404 through the public hostname"
-            elif not operator_confirms_status_page(OPERATOR_HOSTNAME):
-                failure = "operator did not confirm the status page"
+            probe, failure = check()
     except KeyboardInterrupt:
         reload_result, failure = {"ok": False}, "interrupted"
     finally:
@@ -202,22 +255,23 @@ def operator_route(action: str) -> int:
             signal.signal(signum, handler)
     if failure:
         # Never restore a config that holds the rule: a failed re-enable or disable must end with it gone.
-        without_rule = config_with_hostnames(previous, hosts, (), OPERATOR_SERVICE)
+        without_rule = config_with_hostnames(previous, hosts, (), service)
         cut = cut_back(config_path, without_rule, no_reload=False)
         if not cut["trafficCut"]:
             failure += "; ALERT: traffic not cut, stop the cloudflared service now"
-        return refuse("operator-route", failure, reload=reload_result, probe=probe, cut=cut)
-    audit(f"cloudflare.operator-route.{action}", "operator-route", "ok", hostname=OPERATOR_HOSTNAME)
-    print(json.dumps({"ok": True, "action": action, "hostname": OPERATOR_HOSTNAME, "probe": probe}, indent=2, sort_keys=True))
+        return refuse(name, failure, reload=reload_result, probe=probe, cut=cut)
+    audit(f"cloudflare.{name}.{action}", name, "ok", hostname=hostname)
+    print(json.dumps({"ok": True, "action": action, "hostname": hostname, "probe": probe}, indent=2, sort_keys=True))
     return 0
 
 
 def main() -> int:
-    if sys.argv[1:2] == ["operator-route"]:
+    routes = {"operator-route": operator_route, "control-route": control_route}
+    if sys.argv[1:2] and sys.argv[1] in routes:
         if sys.argv[2:] not in (["enable"], ["disable"]):
-            print("usage: argus-cloudflare-activate operator-route {enable|disable}", file=sys.stderr)
+            print(f"usage: argus-cloudflare-activate {sys.argv[1]} {{enable|disable}}", file=sys.stderr)
             return 2
-        return operator_route(sys.argv[2])
+        return routes[sys.argv[1]](sys.argv[2])
     parser = argparse.ArgumentParser(description="Activate an allowlisted Cloudflare named-tunnel route (D027).")
     parser.add_argument("workload_id")
     parser.add_argument("--mode", required=True, choices=sorted(MODES), help="protected first; public only after protected evidence.")
