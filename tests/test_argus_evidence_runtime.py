@@ -25,9 +25,40 @@ class ObservedHealthTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
         self.server = load_server(Path(self.directory.name))
+        self.m5_health = Path(self.directory.name) / "m5-health"
+        self.m5_health.mkdir()
+        self.server.M5_HEALTH_ROOT = self.m5_health
 
     def tearDown(self) -> None:
         self.directory.cleanup()
+
+    def write_reconcile(self, name: str, record: object) -> None:
+        (self.m5_health / f"{name}.json").write_text(json.dumps(record))
+
+    def test_reconcile_record_is_used_when_the_ledger_has_no_refresh(self) -> None:
+        self.write_reconcile("kadath", {"schemaVersion": 1, "workloadId": "kadath", "observedAt": "2026-12-15T13:00:05Z", "ok": True})
+        workload = {"id": "kadath", "health": {"enabled": True}, "migration": {"lastHealthCheck": "2026-07-29T13:51:08Z"}}
+        health = self.server.observed_health(workload, [])
+        self.assertEqual(("2026-12-15T13:00:05Z", True, "m5-reconcile"), (health["lastObservedAt"], health["ok"], health["observedFrom"]))
+        self.assertTrue(health["enabled"])
+
+    def test_failed_reconcile_record_is_not_ok(self) -> None:
+        self.write_reconcile("kadath", {"workloadId": "kadath", "observedAt": "t", "ok": False})
+        self.assertIs(False, self.server.observed_health({"id": "kadath"}, [])["ok"])
+
+    def test_ledger_refresh_still_wins_over_the_reconcile_record(self) -> None:
+        self.write_reconcile("w", {"workloadId": "w", "observedAt": "t", "ok": False})
+        rows = [{"state": "succeeded", "finished_at": "t2", "redactedResult": {"health": {"ok": True}}}]
+        self.assertEqual("ledger", self.server.observed_health({"id": "w"}, rows)["observedFrom"])
+
+    def test_malformed_or_mismatched_reconcile_records_are_ignored(self) -> None:
+        for record in ([], {"workloadId": "other", "observedAt": "t", "ok": True},
+                       {"workloadId": "w", "observedAt": "t", "ok": "yes"}, {"workloadId": "w", "ok": True}):
+            self.write_reconcile("w", record)
+            self.assertEqual("migration", self.server.observed_health({"id": "w"}, [])["observedFrom"])
+        (self.m5_health / "w.json").write_text("{not json")
+        self.assertEqual("migration", self.server.observed_health({"id": "w"}, [])["observedFrom"])
+        self.assertIsNone(self.server.m5_reconcile_health("../w"))
 
     def test_without_ledger_rows_falls_back_to_the_static_migration_timestamp(self) -> None:
         workload = {"id": "w", "health": {"enabled": True}, "migration": {"lastHealthCheck": "2026-07-29T13:51:08Z"}}

@@ -88,6 +88,37 @@ class WorkloadCutoverTests(unittest.TestCase):
             with open(path, "a+") as waiter:
                 module.acquire_lock(waiter, 1.0)
 
+    def test_reconcile_health_record_is_world_readable_json(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "m5-health"
+            modes = []
+
+            def write(path, payload, uid=0, gid=0, mode=0o600):
+                path.write_bytes(payload)
+                modes.append(mode)
+
+            originals = (module.HEALTH_ROOT, module.ensure_root_anchor, module.atomic_write)
+            module.HEALTH_ROOT = root
+            module.ensure_root_anchor = lambda path, mode=0o700: path.mkdir(exist_ok=True)
+            module.atomic_write = write
+            try:
+                module.record_reconcile_health("kadath", True)
+                module.record_reconcile_health("kadath", False)
+            finally:
+                module.HEALTH_ROOT, module.ensure_root_anchor, module.atomic_write = originals
+            record = json.loads((root / "kadath.json").read_text())
+            self.assertEqual({"schemaVersion", "workloadId", "observedAt", "ok"}, set(record))
+            self.assertEqual(("kadath", False), (record["workloadId"], record["ok"]))
+            self.assertRegex(record["observedAt"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            self.assertEqual([0o644, 0o644], modes)
+            self.assertEqual(["kadath.json"], sorted(item.name for item in root.iterdir()))
+
+    def test_reconcile_records_failure_before_reraising(self) -> None:
+        script = SCRIPT.read_text()
+        body = script[script.index("        elif arguments.reconcile:"):script.index("        elif arguments.apply_egress:")]
+        self.assertLess(body.index("record_reconcile_health(arguments.workload, False)"), body.index("raise\n            record_reconcile_health(arguments.workload, True)"))
+        self.assertIn("contextlib.suppress(OSError, CutoverError)", body)
+
     def test_reconcile_lock_wait_stays_under_systemd_start_timeout(self) -> None:
         self.assertLess(module.RECONCILE_LOCK_WAIT_SECONDS, 90)
 
