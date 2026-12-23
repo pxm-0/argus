@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import sqlite3
 from pathlib import Path
 from typing import Any, Callable
 
@@ -52,12 +53,12 @@ def resolve_command(
 ) -> dict[str, Any]:
     reason = " ".join(reason.split())
     if not reason or len(reason) > MAX_REASON or not reason.isprintable():
-        return error("resolve-reason-invalid", f"A short printable --reason (1-{MAX_REASON} characters) is required.", "Say what you verified, for example that the container runs the target image.", exit_code=3)
+        return error("resolve-reason-invalid", f"A short printable --reason (1-{MAX_REASON} characters) is required.", "Say what you verified, for example that the container runs the target image.", exit_code=EXIT_REFUSAL)
     if not ledger_path.is_file():
         return error("operation-ledger-unavailable", "The durable operation ledger is not available in this environment.", "Run this on oreochiserver.", exit_code=EXIT_UNAVAILABLE, retry_safe=True)
     try:
         operation = OperationLedger(ledger_path, require_existing=True, migrate_schema=False, read_only=True).get(operation_id)
-    except Exception as exc:  # sqlite3.Error, RuntimeError, OSError: the ledger cannot be read safely
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
         return error("operation-ledger-unavailable", f"The operation ledger could not be read ({exc.__class__.__name__}).", "Run argus doctor --json.", exit_code=EXIT_UNAVAILABLE)
     if operation is None:
         return error("operation-not-found", "The operation is not in the durable ledger.", "Run argus operation list.", exit_code=EXIT_REFUSAL)
@@ -87,7 +88,7 @@ def resolve_command(
         resolved = OperationLedger(ledger_path, require_existing=True, migrate_schema=False).resolve_indeterminate(operation_id, outcome, reason)
     except OperationConflict:
         return error("operation-changed", "The operation is no longer indeterminate; nothing was changed.", "Run argus operation show.", exit_code=EXIT_REFUSAL)
-    except OSError as exc:
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
         return error("operation-ledger-unavailable", f"The ledger could not be written ({exc.__class__.__name__}).", "Check ledger ownership and retry.", exit_code=EXIT_UNAVAILABLE)
     return success("operation.resolve", applied=True, plan=plan, planDigest=digest, state=resolved["state"], nextAction="The workload accepts new operations again.")
 
@@ -111,4 +112,4 @@ def register(operation_sub: Any, leaf: Callable[..., Any], description: Callable
     item.add_argument("operation_id")
     item.add_argument("--outcome", required=True, choices=OUTCOMES)
     item.add_argument("--reason", required=True, help="what you verified; kept in the event log")
-    item.add_argument("--confirm", default="", help="the plan digest from the preview")
+    item.add_argument("--confirm", default="", help="confirm with the plan digest from the preview")

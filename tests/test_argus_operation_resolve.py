@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -26,9 +27,9 @@ class ResolveTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.directory.cleanup()
 
-    def create(self, key: str) -> str:
+    def create(self, key: str, workload_id: str = "demo") -> str:
         operation, _ = self.ledger.create(
-            workload_id="demo", trust_domain="personal-sandbox", operation_type="workload.restart",
+            workload_id=workload_id, trust_domain="personal-sandbox", operation_type="workload.restart",
             requested_by="operator@example.com", parameters={}, preview_digest="preview",
             expected_revision="revision", policy_version="1", idempotency_key=key,
         )
@@ -68,7 +69,7 @@ class ResolveTests(unittest.TestCase):
         self.assertIsNone(self.ledger.resolve_indeterminate(self.stuck, "succeeded", REASON)["error_class"])
 
     def test_only_an_indeterminate_operation_can_be_resolved(self) -> None:
-        pending = self.create("idem-pending")
+        pending = self.create("idem-pending", "other")
         with self.assertRaises(OperationConflict):
             self.ledger.resolve_indeterminate(pending, "succeeded", REASON)
         self.ledger.resolve_indeterminate(self.stuck, "succeeded", REASON)
@@ -107,6 +108,14 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual("resolve-digest-mismatch", result["error"]["code"])
         self.assertEqual("indeterminate", self.ledger.get(self.stuck)["state"])
 
+    def test_a_failed_write_is_reported_not_raised(self) -> None:
+        digest = self.digest_for()
+        with patch.object(resolve.os, "geteuid", return_value=0), patch.object(resolve, "_drop_to_ledger_owner"), patch.object(resolve, "audit"), \
+                patch.object(OperationLedger, "resolve_indeterminate", side_effect=sqlite3.OperationalError("database is locked")):
+            result = self.run_resolve(self.stuck, confirm=digest)
+        self.assertEqual("operation-ledger-unavailable", result["error"]["code"])
+        self.assertEqual("indeterminate", self.ledger.get(self.stuck)["state"])
+
     def test_applying_resolves_audits_and_unblocks(self) -> None:
         digest = self.digest_for()
         with patch.object(resolve.os, "geteuid", return_value=0), patch.object(resolve, "_drop_to_ledger_owner"), patch.object(resolve, "audit") as audit:
@@ -135,7 +144,7 @@ class ResolveTests(unittest.TestCase):
         parser = argus_cli.build_parser()
         args = parser.parse_args(["operation", "resolve", self.stuck, "--outcome", "succeeded", "--reason", REASON])
         self.assertEqual(("resolve", "succeeded", ""), (args.operation_command, args.outcome, args.confirm))
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(argus_cli.CliInvocationError):
             parser.parse_args(["operation", "resolve", self.stuck, "--outcome", "running", "--reason", REASON])
 
 
