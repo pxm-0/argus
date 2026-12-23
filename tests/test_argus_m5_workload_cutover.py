@@ -741,14 +741,14 @@ class RuntimeRefreshTest(unittest.TestCase):
         self.assertEqual(["hastur"], sorted(declaration))
         self.assertRegex(declaration["hastur"]["image"], r"^sha256:[0-9a-f]{64}$")
         self.assertEqual(
-            "12886019b832848401307420a03d4e3a7d7a92c0",
+            "601a404b7c5676b85665d4fa0bfc836f9205e638",
             declaration["hastur"]["revision"],
         )
         self.assertEqual(
             {
-                "src/archive/index-db.mjs": "sha256:e7cd9cea5d90ca654ece79d4c8bb51717b0d287b89f5860b774b66251c640be5",
+                "src/archive/index-db.mjs": "sha256:0710f21e3db108759f98060771e51aa9c550dbff00d5ff08a680503542505bce",
                 "src/schedule.mjs": "sha256:97cb072c820cac0fc307191490ffe2b3a877a5cc71954b8f3b7fe95eaa52b487",
-                "src/server.mjs": "sha256:1b79f09f303ed1583fbed92a0b1e0e5d7a0d23cfdfd7be8b9a3d90084223d3f2",
+                "src/server.mjs": "sha256:10e691eb4c0bb7e218f11921fccf380af55f28633019d6f1d1e0b170fad880f2",
             },
             declaration["hastur"]["checks"],
         )
