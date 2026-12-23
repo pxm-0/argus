@@ -202,6 +202,8 @@ the workload spec. `--refresh` verifies the target daemon has that exact image,
 checks its OCI provenance labels, verifies the declared source-file digests, and
 runs every syntax check with `--network none` before stopping the accepted container. The previous Compose is
 retained for automatic recovery, and named volumes are never removed.
+The steps for a new Hastur version are in
+[`RUNBOOKS/hastur-release.md`](RUNBOOKS/hastur-release.md).
 
 For Hastur, revision `82e5f437e6858763b37f561bf9094e41920fab05`
 includes the in-process scheduler and a run-history index. Without that index,

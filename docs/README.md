@@ -15,6 +15,7 @@ or branch in them is not current guidance unless a current document repeats it.
 - [`RUNBOOKS/host-storage-disk.md`](RUNBOOKS/host-storage-disk.md) — D031 encrypted cold-storage disk: layout, alert install, unlock, key changes, retirement.
 - [`RUNBOOKS/emergency-rollback.md`](RUNBOOKS/emergency-rollback.md) — pre-change snapshot and rollback for bad merges, deploy pins, wedged agents, M1 corruption, key loss, and lockouts.
 - [`RUNBOOKS/d030-rehome.md`](RUNBOOKS/d030-rehome.md) — D030 phases 4–5: re-home kadath and hastur from the staging cell to prod.
+- [`RUNBOOKS/hastur-release.md`](RUNBOOKS/hastur-release.md) — release a new Hastur version: import, pin, refresh, verify, rollback.
 - [`RUNBOOKS/d030-phase2-cell-reset.md`](RUNBOOKS/d030-phase2-cell-reset.md) — D030 phase 2: give prod its own cell helpers, then reset the sandbox cell.
 - [`RUNBOOKS/rootless-data-root-gid-recovery.md`](RUNBOOKS/rootless-data-root-gid-recovery.md) — bounded primary-GID drift audit, migration, verification, and rollback.
 
