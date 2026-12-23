@@ -114,13 +114,13 @@ SPECS = {
         # both this immutable ID and its OCI provenance before stopping Hastur.
         "image_refresh": {
             "hastur": {
-                "image": "sha256:4120c4c5c3e9f7deb4b944881f2104b969c0fd5f1fc394d2af874efb26f68ceb",
+                "image": "sha256:9e427768ad7a624e0309b1b637f05864189dd343b810bbe6eb123d2b16a28016",
                 "source": "https://github.com/pxm-0/hastur",
-                "revision": "82e5f437e6858763b37f561bf9094e41920fab05",
+                "revision": "12886019b832848401307420a03d4e3a7d7a92c0",
                 "checks": {
-                    "src/archive/index-db.mjs": "sha256:36e7d9d2161ca5c566d544c0d798d8be938b6d58b55f92e40f9bd1af2094c919",
-                    "src/server.mjs": "sha256:3694928fa515bb97ed44216c28bc2d91bd3f42ec4fd4a527ee57f789999e9cca",
-                    "src/schedule.mjs": "sha256:aedd906c338dd800a27427d679420e17330edabeb45c2e67325d09d7f8747b67",
+                    "src/archive/index-db.mjs": "sha256:e7cd9cea5d90ca654ece79d4c8bb51717b0d287b89f5860b774b66251c640be5",
+                    "src/server.mjs": "sha256:1b79f09f303ed1583fbed92a0b1e0e5d7a0d23cfdfd7be8b9a3d90084223d3f2",
+                    "src/schedule.mjs": "sha256:97cb072c820cac0fc307191490ffe2b3a877a5cc71954b8f3b7fe95eaa52b487",
                 },
             }
         },

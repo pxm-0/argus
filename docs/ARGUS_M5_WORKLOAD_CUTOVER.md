@@ -205,7 +205,7 @@ retained for automatic recovery, and named volumes are never removed.
 The steps for a new Hastur version are in
 [`RUNBOOKS/hastur-release.md`](RUNBOOKS/hastur-release.md).
 
-For Hastur, revision `82e5f437e6858763b37f561bf9094e41920fab05`
+For Hastur, revision `12886019b832848401307420a03d4e3a7d7a92c0`
 includes the in-process scheduler and a run-history index. Without that index,
 a growing history query spills its sort to temporary storage; this rootless overlay rejects the spill with `EOVERFLOW`,
 which Node reports as SQLite error 14. Both the workload replacement and its

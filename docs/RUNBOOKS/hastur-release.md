@@ -76,7 +76,7 @@ after CI is green.
    systemctl list-units --plain --no-legend --state=activating,active 'argus-m5-workload-*.service'
    ```
 
-5. Right before the refresh, check that no crawl or sorting job holds Hastur's
+5. Right before the refresh, check that no job holds Hastur's
    job lock. The refresh would kill it. If this fails, wait and repeat it:
 
    ```bash
@@ -111,13 +111,7 @@ after CI is green.
 - `posts` in `/api/stats` is not lower than in step 3.2. The dashboard can show
   fewer, because it counts a post stored twice once.
 - The next scheduled crawl finishes.
-- First release with the media gallery only: sort the existing media once. It
-  holds the job lock, so run it between crawls; if it is interrupted, run it
-  again and it continues.
-
-  ```bash
-  $DOCKER exec "$(hastur)" node src/archive/classify-media.mjs
-  ```
+- Run any one-time step the Hastur PR lists.
 
 ## Rollback
 
@@ -134,8 +128,8 @@ only while `currentJob` in `/api/jobs/current` is `null`, remove a leftover lock
 $DOCKER exec "$(hastur)" rm -f /app/data/hastur.lock
 ```
 
-The database is not rolled back. Hastur's schema changes up to the media
-gallery only add a table and a nullable column, so the older version reads and
-writes the newer database. Restore the backup from step 3 only if data is
+The database is not rolled back. From `82e5f43` to `1288601` the schema only
+gains a table and a nullable column, so the older version reads and writes the
+newer database. Check this again for later releases. Restore the backup from step 3 only if data is
 damaged, into an isolated path first
 ([stateful restore gates](stateful-restore-gates.md)).
