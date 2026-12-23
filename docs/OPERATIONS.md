@@ -302,6 +302,28 @@ argus op preview nodens-staging workload.deploy --revision sha256:... --json
 argus workload deploy nodens-staging --revision sha256:...
 ```
 
+## Settling an unconfirmed operation
+
+`server-read-only` — `argus operation resolve <id> --outcome ... --reason ...`
+
+`server-mutation` — `argus operation resolve <id> --outcome ... --reason ... --confirm sha256:<digest>`
+
+An operation whose outcome was never confirmed (for example a deploy cut off by a
+release install) is recorded as `indeterminate`. It keeps its workload's mutation
+slot, so every later deploy, start or stop on that workload is refused with
+`workload already has an active mutation`, and the status page shows
+"Rollout pending". Check what actually happened first (running image, health), then
+record it. The preview prints a plan digest; `--confirm` needs root, the exact
+digest, and writes the outcome (`succeeded` or `failed`) plus your reason to the
+operation's event log and the audit log. Only an `indeterminate` operation can be
+resolved; nothing else about the workload changes.
+
+```bash
+argus operation show <id>
+sudo argus operation resolve <id> --outcome succeeded --reason "container runs the pinned image, healthy"
+sudo argus operation resolve <id> --outcome succeeded --reason "container runs the pinned image, healthy" --confirm sha256:<digest>
+```
+
 ## M1 state sync
 
 `server-read-only` — `argus m1 sync`

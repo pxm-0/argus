@@ -2218,6 +2218,42 @@ class OperationLedger:
             event_detail="Agent dispatch acknowledgement was unavailable.",
         )
 
+    def resolve_indeterminate(self, operation_id: str, outcome: str, reason: str) -> dict[str, Any]:
+        """Operator-recorded outcome for an operation whose result was never confirmed.
+
+        An indeterminate mutation holds its workload's mutation slot until someone
+        establishes what happened, so this is the one way out. It does not go through
+        ALLOWED_TRANSITIONS on purpose: only an indeterminate row can be resolved, only
+        to succeeded or failed, and the event log keeps the operator's reason.
+        """
+        if outcome not in {"succeeded", "failed"}:
+            raise ValueError("outcome must be succeeded or failed")
+        reason = " ".join(reason.split())
+        if not reason:
+            raise ValueError("a reason is required")
+        stamp = format_timestamp(self._now())
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                """
+                UPDATE operations
+                SET state = ?, error_class = ?, redacted_summary = ?
+                WHERE operation_id = ? AND state = 'indeterminate'
+                """,
+                (
+                    outcome,
+                    None if outcome == "succeeded" else "operator-resolved-failed",
+                    f"Operator resolved an unconfirmed outcome as {outcome}: {reason}"[:300],
+                    operation_id,
+                ),
+            )
+            if cursor.rowcount != 1:
+                connection.rollback()
+                raise OperationConflict("operation is not indeterminate")
+            self._event(connection, operation_id, outcome, stamp, f"Operator resolved indeterminate outcome: {reason}")
+            connection.commit()
+        return self.get(operation_id) or {}
+
     def purge_events(self) -> int:
         cutoff = format_timestamp(self._now() - EVENT_RETENTION_SECONDS)
         with self._connect() as connection:
