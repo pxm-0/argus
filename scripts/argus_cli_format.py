@@ -131,6 +131,15 @@ def _operation_show(data: dict[str, Any], stdout: TextIO) -> None:
     fields(data["operation"], list(data["operation"]), stdout)
 
 
+def _operation_resolve(data: dict[str, Any], stdout: TextIO) -> None:
+    plan = data["plan"]
+    print(f"RESOLVE {plan['operationId']} {plan['workloadId']} {plan['operationType']}: indeterminate -> {plan['outcome']}", file=stdout)
+    print(f"REASON {plan['reason']}", file=stdout)
+    print(f"PLAN_DIGEST {data['planDigest']}", file=stdout)
+    print(f"APPLIED {str(data['applied']).lower()}" + (f" STATE {data['state']}" if data["applied"] else ""), file=stdout)
+    print(f"NEXT {data['nextAction']}", file=stdout)
+
+
 RENDERERS: dict[str, Callable[[dict[str, Any], TextIO], None]] = {
     "status": _status,
     "workload.list": _workload_list,
@@ -142,6 +151,7 @@ RENDERERS: dict[str, Callable[[dict[str, Any], TextIO], None]] = {
     "backup.freshness": _backup,
     "operation.list": _operation_list,
     "operation.show": _operation_show,
+    "operation.resolve": _operation_resolve,
 }
 
 

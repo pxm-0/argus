@@ -20,6 +20,7 @@ import argus_cli_alerts
 import argus_cli_format
 import argus_cli_op
 import argus_cli_m1
+import argus_cli_resolve
 import argus_cli_status
 from argus_access_state import merge_access, read_overlay
 from argus_collectors import CURRENT_PROTOCOL_VERSION
@@ -1142,6 +1143,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     item.add_argument("operation_id")
+    argus_cli_resolve.register(operation_sub, leaf, description)
     item = leaf(
         operation_sub,
         "list",
@@ -1257,6 +1259,12 @@ def dispatch(args: argparse.Namespace, repo: Path, runner: Runner) -> tuple[dict
         result = move_command(repo, args.move_command, args.workload_id, getattr(args, "confirm", "")) if validate_id(args.workload_id) else _error("workload-id-invalid", "The workload ID is invalid.", "Run argus workload list.", exit_code=EXIT_INVOCATION)
     elif command == "operation" and args.operation_command == "show":
         result = operation_show(repo, args.operation_id) if validate_id(args.operation_id, operation=True) else _error("operation-id-invalid", "The operation ID is invalid.", "Use the exact UUID from the initiating command.", exit_code=EXIT_INVOCATION)
+    elif command == "operation" and args.operation_command == "resolve":
+        result = (
+            argus_cli_resolve.resolve_command(operation_ledger_path(repo), args.operation_id, args.outcome, args.reason, args.confirm, error=_error, success=_success)
+            if validate_id(args.operation_id, operation=True)
+            else _error("operation-id-invalid", "The operation ID is invalid.", "Use the exact UUID from the initiating command.", exit_code=EXIT_INVOCATION)
+        )
     elif command == "operation" and args.operation_command == "list":
         result = operation_list(repo, args.limit)
     elif command == "op" or (command == "workload" and args.workload_command in argus_cli_op.SHORTCUTS):
