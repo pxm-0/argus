@@ -98,7 +98,8 @@ after CI is green.
    down: go to the rollback.
 
    ```bash
-   systemctl start argus-m5-workload-hastur.service && systemctl start $TIMERS
+   systemctl start argus-m5-workload-hastur.service; systemctl show argus-m5-workload-hastur.service -p Result
+   systemctl start $TIMERS
    ```
 
 ## 4. Verify
