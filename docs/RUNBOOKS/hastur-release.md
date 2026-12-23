@@ -46,38 +46,60 @@ after CI is green.
 
 ## 3. Deploy
 
-1. Install the merged release:
-   `git -C /srv/argus pull --ff-only`, then
+1. Install the merged release. In an `oreo` shell, never as root:
+   `git -C /srv/argus pull --ff-only`. Then, in the root shell, with the merge
+   commit copied from the PR page on GitHub:
    `$SCRIPTS/argus-release-install --sha <merged sha>`.
-2. Check that no crawl is running. The refresh stops the container, which
-   would interrupt it. `currentJob` must be `null`:
+2. Note the running image and the row counts:
 
    ```bash
-   curl -fsS https://<tailnet name>:8445/api/jobs/current
+   $DOCKER inspect --format '{{.Image}}' "$(hastur)"
+   curl -fsS https://<tailnet name>:8445/api/stats
    ```
 
-3. Back up, and require both parts to be new and the unit to succeed:
+3. Back up. The result must be `success`, with a new `hastur-data` and a new
+   `hastur-auth` archive:
 
    ```bash
    systemctl start argus-hastur-backup.service
    systemctl show argus-hastur-backup.service -p Result
-   ls -l /var/backups/argus-m5-workload-files/hastur | tail -4
+   ls -lt /var/backups/argus-m5-workload-files/hastur | head -5
    ```
 
-4. Note the running image for the rollback:
-   `$DOCKER inspect --format '{{.Image}}' "$(hastur)"`.
-5. Refresh with the reconcile timer stopped, so the two cannot meet:
+4. Stop every workload's reconcile timer. They share one lock with the refresh,
+   which does not wait for it. The second command must list nothing before you
+   go on:
 
    ```bash
-   systemctl stop argus-m5-workload-hastur.timer
+   TIMERS=$(systemctl list-units --plain --no-legend --state=active 'argus-m5-workload-*.timer' | awk '{print $1}')
+   systemctl stop $TIMERS
+   systemctl list-units --plain --no-legend --state=activating,active 'argus-m5-workload-*.service'
+   ```
+
+5. Right before the refresh, check that no crawl or sorting job holds Hastur's
+   job lock. The refresh would kill it. If this fails, wait and repeat it:
+
+   ```bash
+   $DOCKER exec "$(hastur)" test ! -e /app/data/hastur.lock && echo idle
+   ```
+
+6. Refresh:
+
+   ```bash
    $SCRIPTS/argus-m5-workload-cutover --workload hastur --refresh --acknowledge-m5-workload-refresh
-   systemctl start argus-m5-workload-hastur.timer
    ```
 
    It checks the image ID, labels, file digests and syntax before it stops
    anything. If the new version does not become healthy within five minutes, it
-   restores the previous Compose and starts the previous image. Start the timer
-   again in that case too.
+   puts the previous Compose back and starts the previous image, but does not
+   check that this worked.
+7. Always, also after a failed refresh, run one reconcile, which checks health
+   and the route, and start the timers again. If the reconcile fails, Hastur is
+   down: go to the rollback.
+
+   ```bash
+   systemctl start argus-m5-workload-hastur.service && systemctl start $TIMERS
+   ```
 
 ## 4. Verify
 
@@ -85,7 +107,8 @@ after CI is green.
   `"egressPolicyDrift": false`.
 - `https://<tailnet name>:8445/api/health` answers 200. `degraded` is a
   warning to read, not a failed release; only `fail` answers 503.
-- The dashboard's post count is not lower than before.
+- `posts` in `/api/stats` is not lower than in step 3.2. The dashboard can show
+  fewer, because it counts a post stored twice once.
 - The next scheduled crawl finishes.
 - First release with the media gallery only: sort the existing media once. It
   holds the job lock, so run it between crawls; if it is interrupted, run it
@@ -99,9 +122,19 @@ after CI is green.
 
 Revert the pin PR, merge it, and repeat step 3 with the previous image, which
 is still loaded in the cell. Do not prune images there while they are rollback
-targets.
+targets. If Hastur is down, skip 3.2, 3.3 and 3.5: the refresh does not need a
+running container, and the volume stays.
 
-The database is not rolled back. Hastur's schema changes only add tables and
-nullable columns, so an older version reads the newer database. Restore the
-backup from step 3 only if data is damaged, into an isolated path first
+A version older than Hastur PR 6 skips every crawl while a lock file from a
+killed job exists, and still reports healthy. After rolling back to one, and
+only while `currentJob` in `/api/jobs/current` is `null`, remove a leftover lock:
+
+```bash
+$DOCKER exec "$(hastur)" rm -f /app/data/hastur.lock
+```
+
+The database is not rolled back. Hastur's schema changes up to the media
+gallery only add a table and a nullable column, so the older version reads and
+writes the newer database. Restore the backup from step 3 only if data is
+damaged, into an isolated path first
 ([stateful restore gates](stateful-restore-gates.md)).
